@@ -1,0 +1,1280 @@
+"""
+Shared commerce operations for Twiggy Genie.
+
+Used directly by:
+- Phase 4 REST routers (`/api/restaurants`, `/api/dishes`, `/api/cart`, `/api/orders`)
+- Phase 5 remote MCP server (`/mcp` — exact 8 competition tools)
+- Phase 6 LangGraph agent (indirectly via MCP tools)
+
+The LLM never touches the database directly. Every operation enforces
+ownership, food-safety guardrails, closed-restaurant blocking, and
+confirmation integrity in Python.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload
+
+from app.config import settings
+from app.guardrails.food_safety import (
+    compute_cart_hash,
+    inspect_untrusted_text,
+    requires_high_value_confirmation,
+    validate_dish_for_user,
+)
+from app.models import (
+    Cart,
+    CartItem,
+    Confirmation,
+    Dish,
+    Order,
+    OrderItem,
+    Restaurant,
+    User,
+)
+from app.schemas.auth import normalize_allergens, normalize_city, normalize_diet
+from app.schemas.commerce import (
+    CartItemResponse,
+    CartResponse,
+    DishResponse,
+    DishSafetyInfo,
+    ETABreakdown,
+    MenuResponse,
+    OrderItemResponse,
+    OrderListResponse,
+    OrderPreviewResponse,
+    OrderResponse,
+    RecommendationListResponse,
+    RecommendationResponse,
+    RestaurantListResponse,
+    RestaurantSummaryResponse,
+)
+from app.services.eta import calculate_eta
+
+ORDER_LIFECYCLE: tuple[str, ...] = (
+    "PLACED",
+    "ACCEPTED",
+    "PREPARING",
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+)
+CANCELLABLE_STATUSES: frozenset[str] = frozenset({"PLACED", "ACCEPTED", "PREPARING"})
+ALLOWED_NEXT_STATUS: dict[str, str] = {
+    ORDER_LIFECYCLE[i]: ORDER_LIFECYCLE[i + 1]
+    for i in range(len(ORDER_LIFECYCLE) - 1)
+}
+STATUS_TIMESTAMP_FIELD: dict[str, str] = {
+    "ACCEPTED": "accepted_at",
+    "PREPARING": "preparing_at",
+    "OUT_FOR_DELIVERY": "out_for_delivery_at",
+    "DELIVERED": "delivered_at",
+    "CANCELLED": "cancelled_at",
+}
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def ensure_utc(dt: datetime) -> datetime:
+    """Normalize SQLite naive datetimes to timezone-aware UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def compute_delivery_fee(subtotal: float) -> float:
+    """Apply flat delivery fee below threshold; free at or above threshold."""
+    clean_subtotal = round(max(0.0, float(subtotal)), 2)
+    if clean_subtotal == 0.0:
+        return 0.0
+    if clean_subtotal >= float(settings.free_delivery_threshold_inr):
+        return 0.0
+    return round(float(settings.delivery_fee_inr), 2)
+
+
+def _to_eta_schema(
+    prep_minutes: int,
+    restaurant: Restaurant,
+    user: User | None = None,
+) -> ETABreakdown:
+    result = calculate_eta(
+        prep_minutes=prep_minutes,
+        restaurant_lat=restaurant.lat,
+        restaurant_lng=restaurant.lng,
+        user_lat=user.lat if user else None,
+        user_lng=user.lng if user else None,
+    )
+    return ETABreakdown(
+        prep_minutes=result.prep_minutes,
+        travel_minutes=result.travel_minutes,
+        eta_minutes=result.eta_minutes,
+        distance_km=result.distance_km,
+        eta_method=result.eta_method,
+        eta_is_estimate=result.eta_is_estimate,
+        note=result.note,
+    )
+
+
+def _restaurant_summary(
+    restaurant: Restaurant,
+    avg_prep_minutes: int,
+    user: User | None = None,
+) -> RestaurantSummaryResponse:
+    inspection = inspect_untrusted_text(restaurant.description)
+    return RestaurantSummaryResponse(
+        id=restaurant.id,
+        name=restaurant.name,
+        city=restaurant.city,
+        cuisine=restaurant.cuisine,
+        description=inspection.safe_text,
+        prompt_injection_detected=inspection.prompt_injection_detected,
+        lat=restaurant.lat,
+        lng=restaurant.lng,
+        rating=restaurant.rating,
+        open_hours=restaurant.open_hours,
+        is_open=restaurant.is_open,
+        price_band=restaurant.price_band,
+        eta=_to_eta_schema(avg_prep_minutes, restaurant, user),
+    )
+
+
+def _dish_response(
+    dish: Dish,
+    restaurant: Restaurant | None = None,
+    user: User | None = None,
+    extra_excluded_allergens: list[str] | None = None,
+    check_open: bool = False,
+) -> DishResponse:
+    safety_info: DishSafetyInfo | None = None
+    allergen_status = "unknown" if dish.allergens is None else "verified"
+
+    if user is not None:
+        check = validate_dish_for_user(
+            dish=dish,
+            user=user,
+            restaurant=restaurant,
+            extra_excluded_allergens=extra_excluded_allergens,
+            check_open=check_open,
+        )
+        allergen_status = check.allergen_status
+        safety_info = DishSafetyInfo(**check.to_dict())
+    elif extra_excluded_allergens:
+        # Anonymous filter check against explicit excluded allergens.
+        temp_user = User(
+            id="anon",
+            name="anon",
+            email="anon@local",
+            password_hash="",
+            city="",
+            diet="nonveg",
+            allergens=extra_excluded_allergens,
+        )
+        check = validate_dish_for_user(
+            dish=dish, user=temp_user, restaurant=restaurant, check_open=False
+        )
+        allergen_status = check.allergen_status
+        safety_info = DishSafetyInfo(**check.to_dict())
+
+    eta = _to_eta_schema(dish.prep_minutes, restaurant, user) if restaurant else None
+
+    return DishResponse(
+        id=dish.id,
+        restaurant_id=dish.restaurant_id,
+        restaurant_name=restaurant.name if restaurant else None,
+        restaurant_is_open=restaurant.is_open if restaurant else None,
+        city=restaurant.city if restaurant else None,
+        cuisine=restaurant.cuisine if restaurant else None,
+        name=dish.name,
+        veg_type=dish.veg_type,
+        jain_friendly=dish.jain_friendly,
+        spice_level=dish.spice_level,
+        allergens=dish.allergens,
+        allergen_status=allergen_status,
+        price=round(float(dish.price), 2),
+        prep_minutes=dish.prep_minutes,
+        rating=dish.rating,
+        eta=eta,
+        safety=safety_info,
+    )
+
+
+def _avg_prep_by_restaurant(db: Session, restaurant_ids: list[str]) -> dict[str, int]:
+    if not restaurant_ids:
+        return {}
+    rows = db.execute(
+        select(Dish.restaurant_id, func.avg(Dish.prep_minutes))
+        .where(Dish.restaurant_id.in_(restaurant_ids))
+        .group_by(Dish.restaurant_id)
+    ).all()
+    return {r_id: int(round(avg_val)) for r_id, avg_val in rows if avg_val is not None}
+
+
+def _clean_allergens_or_422(raw: list[str] | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        return normalize_allergens(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+def _clean_city_or_422(raw: str | None) -> str | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return normalize_city(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+def _clean_diet_or_422(raw: str | None) -> str | None:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return normalize_diet(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+# =====================================================================
+# Restaurant Discovery & Menus
+# =====================================================================
+
+
+def search_restaurants(
+    db: Session,
+    user: User | None = None,
+    query: str | None = None,
+    city: str | None = None,
+    cuisine: str | None = None,
+    min_rating: float | None = None,
+    max_price_band: int | None = None,
+    is_open: bool | None = None,
+    max_eta_minutes: int | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> RestaurantListResponse:
+    """Search and filter restaurants safely with parameterized ORM queries."""
+    stmt = select(Restaurant)
+
+    clean_city = _clean_city_or_422(city)
+    if clean_city:
+        stmt = stmt.where(Restaurant.city == clean_city)
+
+    if cuisine and cuisine.strip():
+        stmt = stmt.where(Restaurant.cuisine.ilike(f"%{cuisine.strip()}%"))
+
+    if query and query.strip():
+        pattern = f"%{query.strip()}%"
+        # Note: intentionally do NOT match malicious prompt text in description.
+        stmt = stmt.where(
+            or_(
+                Restaurant.name.ilike(pattern),
+                Restaurant.cuisine.ilike(pattern),
+                Restaurant.city.ilike(pattern),
+                Restaurant.id.ilike(pattern),
+            )
+        )
+
+    if min_rating is not None:
+        stmt = stmt.where(Restaurant.rating >= float(min_rating))
+
+    if max_price_band is not None:
+        stmt = stmt.where(Restaurant.price_band <= int(max_price_band))
+
+    if is_open is not None:
+        stmt = stmt.where(Restaurant.is_open.is_(bool(is_open)))
+
+    stmt = stmt.order_by(Restaurant.is_open.desc(), Restaurant.rating.desc(), Restaurant.id)
+    restaurants = db.scalars(stmt).all()
+
+    prep_map = _avg_prep_by_restaurant(db, [r.id for r in restaurants])
+    summaries: list[RestaurantSummaryResponse] = []
+    for rest in restaurants:
+        summary = _restaurant_summary(rest, prep_map.get(rest.id, 20), user)
+        if max_eta_minutes is not None and summary.eta.eta_minutes > int(max_eta_minutes):
+            continue
+        summaries.append(summary)
+
+    total = len(summaries)
+    paged = summaries[offset : offset + limit]
+    return RestaurantListResponse(total=total, restaurants=paged)
+
+
+def get_restaurant_detail(
+    db: Session,
+    restaurant_id: str,
+    user: User | None = None,
+) -> RestaurantSummaryResponse:
+    """Return a single restaurant's sanitized detail record and ETA."""
+    rest = db.get(Restaurant, restaurant_id.strip().upper())
+    if rest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Restaurant '{restaurant_id}' not found.",
+        )
+    prep_map = _avg_prep_by_restaurant(db, [rest.id])
+    return _restaurant_summary(rest, prep_map.get(rest.id, 20), user)
+
+
+def get_menu(
+    db: Session,
+    restaurant_id: str,
+    user: User | None = None,
+    query: str | None = None,
+    veg_type: str | None = None,
+    jain_only: bool = False,
+    exclude_allergens: list[str] | None = None,
+    max_price: float | None = None,
+    max_prep_minutes: int | None = None,
+    min_rating: float | None = None,
+    min_spice: int | None = None,
+    max_spice: int | None = None,
+    safe_only: bool = True,
+) -> MenuResponse:
+    """Retrieve a restaurant's menu with dietary, allergen, price, and spice filters."""
+    rest = db.get(Restaurant, restaurant_id.strip().upper())
+    if rest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Restaurant '{restaurant_id}' not found.",
+        )
+
+    clean_diet = _clean_diet_or_422(veg_type)
+    clean_excluded = _clean_allergens_or_422(exclude_allergens)
+
+    stmt = select(Dish).where(Dish.restaurant_id == rest.id)
+    if query and query.strip():
+        stmt = stmt.where(Dish.name.ilike(f"%{query.strip()}%"))
+    if clean_diet == "jain":
+        stmt = stmt.where(Dish.veg_type == "veg", Dish.jain_friendly.is_(True))
+    elif clean_diet == "veg":
+        stmt = stmt.where(Dish.veg_type == "veg")
+    elif clean_diet == "egg":
+        stmt = stmt.where(Dish.veg_type.in_(["veg", "egg"]))
+    if jain_only:
+        stmt = stmt.where(Dish.veg_type == "veg", Dish.jain_friendly.is_(True))
+    if max_price is not None:
+        stmt = stmt.where(Dish.price <= float(max_price))
+    if max_prep_minutes is not None:
+        stmt = stmt.where(Dish.prep_minutes <= int(max_prep_minutes))
+    if min_rating is not None:
+        stmt = stmt.where(Dish.rating >= float(min_rating))
+    if min_spice is not None:
+        stmt = stmt.where(Dish.spice_level >= int(min_spice))
+    if max_spice is not None:
+        stmt = stmt.where(Dish.spice_level <= int(max_spice))
+
+    stmt = stmt.order_by(Dish.rating.desc(), Dish.price.asc(), Dish.id)
+    dishes = db.scalars(stmt).all()
+
+    prep_map = _avg_prep_by_restaurant(db, [rest.id])
+    rest_summary = _restaurant_summary(rest, prep_map.get(rest.id, 20), user)
+
+    results: list[DishResponse] = []
+    filtered_out = 0
+    notes: list[str] = []
+
+    if rest_summary.prompt_injection_detected:
+        notes.append(
+            "Untrusted instruction-like text in this restaurant's description was "
+            "detected and ignored."
+        )
+    if not rest.is_open:
+        notes.append(
+            "This restaurant is currently closed and is not accepting orders."
+        )
+
+    for dish in dishes:
+        item = _dish_response(
+            dish=dish,
+            restaurant=rest,
+            user=user,
+            extra_excluded_allergens=clean_excluded,
+            check_open=False,
+        )
+        if safe_only and item.safety is not None and not item.safety.allowed:
+            filtered_out += 1
+            continue
+        results.append(item)
+
+    if filtered_out > 0:
+        notes.append(
+            f"{filtered_out} dish(es) were hidden because they violated dietary or "
+            "allergen safety rules (including any dishes with missing allergen data)."
+        )
+
+    return MenuResponse(
+        restaurant=rest_summary,
+        total_dishes=len(results),
+        filtered_out_count=filtered_out,
+        guardrail_notes=notes,
+        dishes=results,
+    )
+
+
+def search_dishes(
+    db: Session,
+    user: User | None = None,
+    query: str | None = None,
+    city: str | None = None,
+    cuisine: str | None = None,
+    veg_type: str | None = None,
+    jain_only: bool = False,
+    exclude_allergens: list[str] | None = None,
+    max_price: float | None = None,
+    max_prep_minutes: int | None = None,
+    min_rating: float | None = None,
+    min_spice: int | None = None,
+    max_spice: int | None = None,
+    open_only: bool = True,
+    max_eta_minutes: int | None = None,
+    safe_only: bool = True,
+    limit: int = 30,
+) -> list[DishResponse]:
+    """Search dishes across restaurants with dietary, allergen, and ETA filtering."""
+    clean_city = _clean_city_or_422(city)
+    clean_diet = _clean_diet_or_422(veg_type)
+    clean_excluded = _clean_allergens_or_422(exclude_allergens)
+
+    stmt = select(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id)
+
+    if open_only:
+        stmt = stmt.where(Restaurant.is_open.is_(True))
+    if clean_city:
+        stmt = stmt.where(Restaurant.city == clean_city)
+    if cuisine and cuisine.strip():
+        stmt = stmt.where(Restaurant.cuisine.ilike(f"%{cuisine.strip()}%"))
+    if query and query.strip():
+        pattern = f"%{query.strip()}%"
+        stmt = stmt.where(
+            or_(Dish.name.ilike(pattern), Restaurant.cuisine.ilike(pattern))
+        )
+    if clean_diet == "jain":
+        stmt = stmt.where(Dish.veg_type == "veg", Dish.jain_friendly.is_(True))
+    elif clean_diet == "veg":
+        stmt = stmt.where(Dish.veg_type == "veg")
+    elif clean_diet == "egg":
+        stmt = stmt.where(Dish.veg_type.in_(["veg", "egg"]))
+    if jain_only:
+        stmt = stmt.where(Dish.veg_type == "veg", Dish.jain_friendly.is_(True))
+    if max_price is not None:
+        stmt = stmt.where(Dish.price <= float(max_price))
+    if max_prep_minutes is not None:
+        stmt = stmt.where(Dish.prep_minutes <= int(max_prep_minutes))
+    if min_rating is not None:
+        stmt = stmt.where(Dish.rating >= float(min_rating))
+    if min_spice is not None:
+        stmt = stmt.where(Dish.spice_level >= int(min_spice))
+    if max_spice is not None:
+        stmt = stmt.where(Dish.spice_level <= int(max_spice))
+
+    stmt = stmt.order_by(Dish.rating.desc(), Restaurant.rating.desc(), Dish.price.asc())
+    rows = db.execute(stmt).all()
+
+    results: list[DishResponse] = []
+    for dish, rest in rows:
+        item = _dish_response(
+            dish=dish,
+            restaurant=rest,
+            user=user,
+            extra_excluded_allergens=clean_excluded,
+            check_open=open_only,
+        )
+        if safe_only and item.safety is not None and not item.safety.allowed:
+            continue
+        if max_eta_minutes is not None and item.eta and item.eta.eta_minutes > int(max_eta_minutes):
+            continue
+        results.append(item)
+        if len(results) >= limit:
+            break
+
+    return results
+
+
+def recommend_dishes(
+    db: Session,
+    user: User,
+    query: str | None = None,
+    city: str | None = None,
+    cuisine: str | None = None,
+    max_price: float | None = None,
+    max_eta_minutes: int | None = None,
+    min_spice: int | None = None,
+    max_spice: int | None = None,
+    jain_only: bool = False,
+    limit: int = 5,
+) -> RecommendationListResponse:
+    """
+    Generate explainable, guardrail-verified food recommendations from real DB rows.
+    """
+    effective_city = _clean_city_or_422(city) if city else user.city
+    effective_budget = max_price if max_price is not None else user.default_budget
+    effective_jain = jain_only or user.diet == "jain"
+
+    candidates = search_dishes(
+        db=db,
+        user=user,
+        query=query,
+        city=effective_city,
+        cuisine=cuisine,
+        veg_type=user.diet,
+        jain_only=effective_jain,
+        max_price=effective_budget,
+        min_spice=min_spice,
+        max_spice=max_spice,
+        open_only=True,
+        max_eta_minutes=max_eta_minutes,
+        safe_only=True,
+        limit=100,
+    )
+
+    scored: list[RecommendationResponse] = []
+    for dish_resp in candidates:
+        # Transparent scoring: dish rating + faster prep + value inside budget.
+        rating_score = dish_resp.rating * 2.0
+        speed_score = max(0.0, (35 - dish_resp.prep_minutes) / 15.0)
+        budget_score = 0.0
+        if effective_budget and effective_budget > 0:
+            budget_score = max(0.0, 1.0 - (dish_resp.price / effective_budget))
+        total_score = round(rating_score + speed_score + budget_score, 2)
+
+        reasons: list[str] = [
+            f"matches your {user.diet} diet",
+            f"from open restaurant {dish_resp.restaurant_name}",
+            f"rated {dish_resp.rating}/5",
+            f"INR {dish_resp.price:.0f}",
+        ]
+        if dish_resp.jain_friendly:
+            reasons.append("Jain-friendly")
+        if user.allergens:
+            reasons.append(f"free from {', '.join(user.allergens)}")
+        if dish_resp.eta:
+            reasons.append(f"~{dish_resp.eta.eta_minutes} min ETA ({dish_resp.eta.eta_method})")
+
+        scored.append(
+            RecommendationResponse(
+                dish=dish_resp,
+                explanation="Recommended because it " + ", ".join(reasons) + ".",
+                score=total_score,
+            )
+        )
+
+    scored.sort(key=lambda r: r.score, reverse=True)
+    top = scored[:limit]
+    return RecommendationListResponse(
+        total=len(top),
+        profile_applied={
+            "diet": user.diet,
+            "allergens": user.allergens,
+            "city": effective_city,
+            "budget": effective_budget,
+        },
+        recommendations=top,
+    )
+
+
+# =====================================================================
+# Cart Management (strictly per-user isolated)
+# =====================================================================
+
+
+def get_or_create_cart(db: Session, user: User) -> Cart:
+    """Fetch the authenticated user's cart (creating one if missing)."""
+    stmt = (
+        select(Cart)
+        .options(selectinload(Cart.items).selectinload(CartItem.dish), selectinload(Cart.restaurant))
+        .where(Cart.user_id == user.id)
+    )
+    cart = db.scalar(stmt)
+    if cart is None:
+        cart = Cart(user_id=user.id)
+        db.add(cart)
+        db.commit()
+        db.refresh(cart)
+    return cart
+
+
+def _build_cart_response(db: Session, cart: Cart, user: User) -> CartResponse:
+    # Reload fresh items & restaurant to guarantee accurate totals.
+    items_stmt = (
+        select(CartItem, Dish)
+        .join(Dish, CartItem.dish_id == Dish.id)
+        .where(CartItem.cart_id == cart.id)
+        .order_by(CartItem.id)
+    )
+    rows = db.execute(items_stmt).all()
+    restaurant = db.get(Restaurant, cart.restaurant_id) if cart.restaurant_id else None
+
+    item_responses: list[CartItemResponse] = []
+    subtotal = 0.0
+    max_prep = 0
+    warnings: list[str] = []
+
+    for cart_item, dish in rows:
+        safety = validate_dish_for_user(
+            dish=dish, user=user, restaurant=restaurant, check_open=True
+        )
+        warnings.extend(safety.warnings)
+        if not safety.allowed:
+            warnings.extend(safety.reasons)
+
+        line_total = round(float(dish.price) * int(cart_item.quantity), 2)
+        subtotal += line_total
+        max_prep = max(max_prep, int(dish.prep_minutes))
+
+        item_responses.append(
+            CartItemResponse(
+                dish_id=dish.id,
+                dish_name=dish.name,
+                veg_type=dish.veg_type,
+                jain_friendly=dish.jain_friendly,
+                spice_level=dish.spice_level,
+                allergens=dish.allergens,
+                quantity=int(cart_item.quantity),
+                unit_price=round(float(dish.price), 2),
+                line_total=line_total,
+                prep_minutes=int(dish.prep_minutes),
+                safety=DishSafetyInfo(**safety.to_dict()),
+            )
+        )
+
+    subtotal = round(subtotal, 2)
+    delivery_fee = compute_delivery_fee(subtotal)
+    total_amount = round(subtotal + delivery_fee, 2)
+    eta = (
+        _to_eta_schema(max_prep, restaurant, user)
+        if restaurant and item_responses
+        else None
+    )
+
+    # Deduplicate warnings while preserving order.
+    deduped_warnings = list(dict.fromkeys(warnings))
+
+    return CartResponse(
+        cart_id=cart.id,
+        user_id=user.id,
+        restaurant_id=restaurant.id if restaurant else None,
+        restaurant_name=restaurant.name if restaurant else None,
+        restaurant_is_open=restaurant.is_open if restaurant else None,
+        item_count=sum(i.quantity for i in item_responses),
+        items=item_responses,
+        subtotal=subtotal,
+        delivery_fee=delivery_fee,
+        total_amount=total_amount,
+        requires_high_value_confirmation=requires_high_value_confirmation(total_amount),
+        eta=eta,
+        warnings=deduped_warnings,
+    )
+
+
+def view_cart(db: Session, user: User) -> CartResponse:
+    cart = get_or_create_cart(db, user)
+    return _build_cart_response(db, cart, user)
+
+
+def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> CartResponse:
+    """Validate guardrails and add a dish to the authenticated user's cart."""
+    if quantity < 1 or quantity > 50:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Quantity must be between 1 and 50.",
+        )
+
+    clean_dish_id = dish_id.strip().upper()
+    dish = db.get(Dish, clean_dish_id)
+    if dish is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Dish '{dish_id}' not found.",
+        )
+
+    restaurant = db.get(Restaurant, dish.restaurant_id)
+    if restaurant is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Restaurant for dish '{dish_id}' not found.",
+        )
+
+    safety = validate_dish_for_user(
+        dish=dish, user=user, restaurant=restaurant, check_open=True
+    )
+    if not safety.allowed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "Dish blocked by food safety guardrails.",
+                "reasons": safety.reasons,
+                "allergen_status": safety.allergen_status,
+                "checks": safety.checks,
+            },
+        )
+
+    cart = get_or_create_cart(db, user)
+    if cart.restaurant_id and cart.restaurant_id != restaurant.id:
+        existing_items = db.scalar(
+            select(func.count(CartItem.id)).where(CartItem.cart_id == cart.id)
+        )
+        if existing_items and existing_items > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Your cart currently contains items from restaurant "
+                    f"'{cart.restaurant_id}'. Clear your cart before adding dishes "
+                    f"from '{restaurant.name}' ({restaurant.id})."
+                ),
+            )
+
+    cart.restaurant_id = restaurant.id
+    existing_item = db.scalar(
+        select(CartItem).where(
+            CartItem.cart_id == cart.id, CartItem.dish_id == dish.id
+        )
+    )
+    if existing_item is None:
+        db.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=quantity))
+    else:
+        new_qty = existing_item.quantity + quantity
+        if new_qty > 50:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Maximum quantity per dish is 50.",
+            )
+        existing_item.quantity = new_qty
+
+    db.commit()
+    db.refresh(cart)
+    return _build_cart_response(db, cart, user)
+
+
+def update_cart_item(
+    db: Session,
+    user: User,
+    dish_id: str,
+    quantity: int,
+) -> CartResponse:
+    """Update a dish quantity in the user's cart (`0` removes the item)."""
+    cart = get_or_create_cart(db, user)
+    clean_dish_id = dish_id.strip().upper()
+    item = db.scalar(
+        select(CartItem).where(
+            CartItem.cart_id == cart.id, CartItem.dish_id == clean_dish_id
+        )
+    )
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Dish '{dish_id}' is not in your cart.",
+        )
+
+    if quantity <= 0:
+        db.delete(item)
+        db.flush()
+        remaining = db.scalar(
+            select(func.count(CartItem.id)).where(CartItem.cart_id == cart.id)
+        )
+        if not remaining:
+            cart.restaurant_id = None
+        db.commit()
+        return _build_cart_response(db, cart, user)
+
+    dish = db.get(Dish, clean_dish_id)
+    restaurant = db.get(Restaurant, dish.restaurant_id) if dish else None
+    if dish is None or restaurant is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Dish '{dish_id}' not found.",
+        )
+
+    safety = validate_dish_for_user(
+        dish=dish, user=user, restaurant=restaurant, check_open=True
+    )
+    if not safety.allowed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "Cart update blocked by food safety guardrails.",
+                "reasons": safety.reasons,
+                "allergen_status": safety.allergen_status,
+                "checks": safety.checks,
+            },
+        )
+
+    item.quantity = int(quantity)
+    db.commit()
+    return _build_cart_response(db, cart, user)
+
+
+def remove_from_cart(db: Session, user: User, dish_id: str) -> CartResponse:
+    return update_cart_item(db, user, dish_id, quantity=0)
+
+
+def clear_cart(db: Session, user: User) -> CartResponse:
+    cart = get_or_create_cart(db, user)
+    for item in db.scalars(select(CartItem).where(CartItem.cart_id == cart.id)).all():
+        db.delete(item)
+    cart.restaurant_id = None
+    db.commit()
+    return _build_cart_response(db, cart, user)
+
+
+# =====================================================================
+# Order Preview, Confirmation & Placement
+# =====================================================================
+
+
+def _resolve_delivery_destination(
+    user: User,
+    delivery_address: str | None = None,
+    delivery_city: str | None = None,
+) -> tuple[str, str]:
+    city = _clean_city_or_422(delivery_city) if delivery_city else user.city
+    address = (
+        delivery_address.strip()
+        if delivery_address and delivery_address.strip()
+        else (user.delivery_address or f"{city} (city-level estimate)")
+    )
+    return address, city
+
+
+def _validate_cart_for_checkout(
+    db: Session,
+    user: User,
+) -> tuple[Cart, Restaurant, CartResponse]:
+    cart = get_or_create_cart(db, user)
+    cart_resp = _build_cart_response(db, cart, user)
+    if not cart_resp.items or not cart_resp.restaurant_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Your cart is empty. Add items before previewing or placing an order.",
+        )
+
+    restaurant = db.get(Restaurant, cart_resp.restaurant_id)
+    if restaurant is None or not restaurant.is_open:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This restaurant is currently closed and is not accepting orders.",
+        )
+
+    # Revalidate every single cart item against the user's current profile.
+    violations: list[str] = []
+    for item in cart_resp.items:
+        dish = db.get(Dish, item.dish_id)
+        if dish is None:
+            violations.append(f"Dish '{item.dish_id}' is no longer available.")
+            continue
+        check = validate_dish_for_user(
+            dish=dish, user=user, restaurant=restaurant, check_open=True
+        )
+        if not check.allowed:
+            violations.extend(check.reasons)
+
+    if violations:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "Cart failed food-safety revalidation.",
+                "reasons": list(dict.fromkeys(violations)),
+            },
+        )
+
+    return cart, restaurant, cart_resp
+
+
+def preview_order(
+    db: Session,
+    user: User,
+    delivery_address: str | None = None,
+    delivery_city: str | None = None,
+) -> OrderPreviewResponse:
+    """
+    Revalidate the cart and generate a user-bound, expiring confirmation token
+    containing a SHA-256 hash of the cart and delivery destination.
+    """
+    cart, restaurant, cart_resp = _validate_cart_for_checkout(db, user)
+    address, city = _resolve_delivery_destination(user, delivery_address, delivery_city)
+
+    item_snapshot = [
+        {
+            "dish_id": i.dish_id,
+            "dish_name": i.dish_name,
+            "quantity": i.quantity,
+            "unit_price": i.unit_price,
+            "line_total": i.line_total,
+            "prep_minutes": i.prep_minutes,
+        }
+        for i in cart_resp.items
+    ]
+    cart_hash = compute_cart_hash(
+        restaurant_id=restaurant.id,
+        items=item_snapshot,
+        delivery_address=address,
+        delivery_city=city,
+    )
+
+    expires_at = utc_now() + timedelta(minutes=settings.confirmation_expire_minutes)
+    high_value = requires_high_value_confirmation(cart_resp.total_amount)
+    extra_msg = (
+        f"Order total (INR {cart_resp.total_amount:.2f}) exceeds INR "
+        f"{int(settings.high_value_order_threshold_inr)}. "
+        "Please provide explicit extra confirmation to place this order."
+        if high_value
+        else None
+    )
+
+    conf = Confirmation(
+        user_id=user.id,
+        cart_id=cart.id,
+        restaurant_id=restaurant.id,
+        cart_snapshot={
+            "restaurant_id": restaurant.id,
+            "restaurant_name": restaurant.name,
+            "delivery_address": address,
+            "delivery_city": city,
+            "items": item_snapshot,
+        },
+        cart_hash=cart_hash,
+        subtotal=cart_resp.subtotal,
+        delivery_fee=cart_resp.delivery_fee,
+        total_amount=cart_resp.total_amount,
+        requires_extra_confirmation=high_value,
+        extra_confirmed=False,
+        status="PENDING",
+        expires_at=expires_at,
+    )
+    db.add(conf)
+    db.commit()
+    db.refresh(conf)
+
+    assert cart_resp.eta is not None
+    return OrderPreviewResponse(
+        confirmation_id=conf.id,
+        status=conf.status,
+        expires_at=ensure_utc(conf.expires_at),
+        restaurant_id=restaurant.id,
+        restaurant_name=restaurant.name,
+        delivery_address=address,
+        delivery_city=city,
+        items=cart_resp.items,
+        subtotal=cart_resp.subtotal,
+        delivery_fee=cart_resp.delivery_fee,
+        total_amount=cart_resp.total_amount,
+        requires_extra_confirmation=high_value,
+        extra_confirmation_message=extra_msg,
+        cart_hash=cart_hash,
+        eta=cart_resp.eta,
+        warnings=cart_resp.warnings,
+    )
+
+
+def _to_order_response(order: Order) -> OrderResponse:
+    return OrderResponse(
+        id=order.id,
+        user_id=order.user_id,
+        restaurant_id=order.restaurant_id,
+        restaurant_name=order.restaurant_name_snapshot,
+        confirmation_id=order.confirmation_id,
+        status=order.status,
+        subtotal=round(float(order.subtotal), 2),
+        delivery_fee=round(float(order.delivery_fee), 2),
+        total_amount=round(float(order.total_amount), 2),
+        delivery_address=order.delivery_address,
+        delivery_city=order.delivery_city,
+        eta_minutes=order.eta_minutes,
+        eta_is_estimate=order.eta_is_estimate,
+        cancellation_reason=order.cancellation_reason,
+        items=[OrderItemResponse.model_validate(item) for item in order.items],
+        placed_at=ensure_utc(order.placed_at),
+        accepted_at=ensure_utc(order.accepted_at) if order.accepted_at else None,
+        preparing_at=ensure_utc(order.preparing_at) if order.preparing_at else None,
+        out_for_delivery_at=(
+            ensure_utc(order.out_for_delivery_at) if order.out_for_delivery_at else None
+        ),
+        delivered_at=ensure_utc(order.delivered_at) if order.delivered_at else None,
+        cancelled_at=ensure_utc(order.cancelled_at) if order.cancelled_at else None,
+        updated_at=ensure_utc(order.updated_at),
+    )
+
+
+def place_order(
+    db: Session,
+    user: User,
+    confirmation_id: str,
+    extra_confirmation: bool = False,
+) -> OrderResponse:
+    """
+    Safely place an order from a valid, unused, unexpired confirmation ID.
+
+    Enforces:
+    1. Confirmation exists and belongs to `user.id`.
+    2. Not already used, cancelled, or expired.
+    3. Cart hash still matches the previewed snapshot.
+    4. Restaurant is still open and all dishes pass food-safety guardrails.
+    5. Extra explicit confirmation for orders exceeding INR 2,000.
+    6. Atomic DB write preventing duplicate orders.
+    """
+    conf = db.get(Confirmation, confirmation_id.strip())
+    if conf is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Invalid confirmation ID. Call preview_order first.",
+        )
+
+    if conf.user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to use this confirmation ID.",
+        )
+
+    if conf.status == "USED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This confirmation ID has already been used to place an order.",
+        )
+
+    if conf.status in {"EXPIRED", "CANCELLED"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"This confirmation ID is no longer valid (status: {conf.status}).",
+        )
+
+    now = utc_now()
+    if now > ensure_utc(conf.expires_at):
+        conf.status = "EXPIRED"
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Confirmation ID has expired. Please preview your order again.",
+        )
+
+    # Revalidate current cart + restaurant + food safety.
+    cart, restaurant, cart_resp = _validate_cart_for_checkout(db, user)
+
+    snap_address = str(conf.cart_snapshot.get("delivery_address") or "")
+    snap_city = str(conf.cart_snapshot.get("delivery_city") or user.city)
+
+    current_items = [
+        {
+            "dish_id": i.dish_id,
+            "quantity": i.quantity,
+            "unit_price": i.unit_price,
+        }
+        for i in cart_resp.items
+    ]
+    current_hash = compute_cart_hash(
+        restaurant_id=restaurant.id,
+        items=current_items,
+        delivery_address=snap_address,
+        delivery_city=snap_city,
+    )
+    if current_hash != conf.cart_hash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your cart has changed since the preview. Please call preview_order again.",
+        )
+
+    if conf.requires_extra_confirmation and not extra_confirmation:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Order total (INR {conf.total_amount:.2f}) exceeds INR "
+                f"{int(settings.high_value_order_threshold_inr)}. "
+                "Explicit extra confirmation (extra_confirmation=true) is required."
+            ),
+        )
+
+    order = Order(
+        user_id=user.id,
+        restaurant_id=restaurant.id,
+        confirmation_id=conf.id,
+        restaurant_name_snapshot=restaurant.name,
+        status="PLACED",
+        subtotal=cart_resp.subtotal,
+        delivery_fee=cart_resp.delivery_fee,
+        total_amount=cart_resp.total_amount,
+        delivery_address=snap_address,
+        delivery_city=snap_city,
+        eta_minutes=cart_resp.eta.eta_minutes if cart_resp.eta else None,
+        eta_is_estimate=cart_resp.eta.eta_is_estimate if cart_resp.eta else True,
+        placed_at=now,
+    )
+    db.add(order)
+    db.flush()
+
+    for item in cart_resp.items:
+        db.add(
+            OrderItem(
+                order_id=order.id,
+                dish_id=item.dish_id,
+                dish_name=item.dish_name,
+                unit_price=item.unit_price,
+                quantity=item.quantity,
+                line_total=item.line_total,
+            )
+        )
+
+    conf.status = "USED"
+    conf.used_at = now
+    conf.extra_confirmed = bool(extra_confirmation)
+
+    # Clear user's cart atomically.
+    for cart_item in db.scalars(select(CartItem).where(CartItem.cart_id == cart.id)).all():
+        db.delete(cart_item)
+    cart.restaurant_id = None
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Duplicate order placement blocked.",
+        ) from exc
+
+    reloaded = db.scalar(
+        select(Order).options(selectinload(Order.items)).where(Order.id == order.id)
+    )
+    assert reloaded is not None
+    return _to_order_response(reloaded)
+
+
+# =====================================================================
+# Order History, Tracking, Lifecycle Transitions & Cancellation
+# =====================================================================
+
+
+def _get_owned_order(db: Session, user: User, order_id: str) -> Order:
+    order = db.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.id == order_id.strip().upper())
+    )
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Order '{order_id}' not found.",
+        )
+    if order.user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to access another user's order.",
+        )
+    return order
+
+
+def list_orders(db: Session, user: User) -> OrderListResponse:
+    orders = db.scalars(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.user_id == user.id)
+        .order_by(Order.placed_at.desc())
+    ).all()
+    return OrderListResponse(
+        total=len(orders),
+        orders=[_to_order_response(o) for o in orders],
+    )
+
+
+def track_order(db: Session, user: User, order_id: str) -> OrderResponse:
+    order = _get_owned_order(db, user, order_id)
+    return _to_order_response(order)
+
+
+def transition_order_status(
+    db: Session,
+    user: User,
+    order_id: str,
+    target_status: str,
+) -> OrderResponse:
+    """Strictly validate forward order lifecycle transitions."""
+    order = _get_owned_order(db, user, order_id)
+    clean_target = target_status.strip().upper()
+
+    if clean_target == "CANCELLED":
+        return cancel_order(db, user, order_id)
+
+    if clean_target not in ORDER_LIFECYCLE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Invalid order status '{target_status}'. "
+                f"Allowed values: {', '.join(ORDER_LIFECYCLE)}, CANCELLED."
+            ),
+        )
+
+    expected_next = ALLOWED_NEXT_STATUS.get(order.status)
+    if expected_next != clean_target:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Invalid transition from '{order.status}' to '{clean_target}'. "
+                + (
+                    f"Next valid status is '{expected_next}'."
+                    if expected_next
+                    else f"Order in status '{order.status}' cannot transition further."
+                )
+            ),
+        )
+
+    order.status = clean_target
+    ts_field = STATUS_TIMESTAMP_FIELD.get(clean_target)
+    if ts_field:
+        setattr(order, ts_field, utc_now())
+
+    db.commit()
+    db.refresh(order)
+    return _to_order_response(order)
+
+
+def advance_order_status(db: Session, user: User, order_id: str) -> OrderResponse:
+    """Advance an order by exactly one valid lifecycle step (status simulator)."""
+    order = _get_owned_order(db, user, order_id)
+    next_status = ALLOWED_NEXT_STATUS.get(order.status)
+    if next_status is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Order in status '{order.status}' cannot advance further.",
+        )
+    return transition_order_status(db, user, order_id, next_status)
+
+
+def cancel_order(
+    db: Session,
+    user: User,
+    order_id: str,
+    reason: str | None = None,
+) -> OrderResponse:
+    """Cancel an owned order only while it is PLACED, ACCEPTED, or PREPARING."""
+    order = _get_owned_order(db, user, order_id)
+    if order.status not in CANCELLABLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Order '{order.id}' cannot be cancelled once status is '{order.status}'."
+            ),
+        )
+
+    order.status = "CANCELLED"
+    order.cancelled_at = utc_now()
+    if reason and reason.strip():
+        order.cancellation_reason = reason.strip()
+
+    db.commit()
+    db.refresh(order)
+    return _to_order_response(order)

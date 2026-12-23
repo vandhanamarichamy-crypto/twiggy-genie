@@ -1,0 +1,42 @@
+# Render Blueprint for Twiggy Genie Backend + Remote MCP Server (/mcp)
+# Set secret environment variables (DATABASE_URL, GEMINI_API_KEY, ALLOWED_ORIGINS)
+# securely in the Render dashboard — NEVER commit real values here!
+
+services:
+  - type: web
+    name: twiggy-genie-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m app.services.seed && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: APP_NAME
+        value: Twiggy Genie API
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: DATABASE_URL
+        sync: false # Paste Neon PostgreSQL URL (postgresql://...?sslmode=require)
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_EXPIRE_MINUTES
+        value: "60"
+      - key: EVAL_TOKEN_EXPIRE_MINUTES
+        value: "120"
+      - key: ALLOWED_ORIGINS
+        sync: false # e.g. https://twiggy-genie.vercel.app
+      - key: GEMINI_API_KEY
+        sync: false # Google AI Studio API key
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite # Rollback: gemini-3.5-flash
+      - key: MCP_SERVER_PATH
+        value: /mcp

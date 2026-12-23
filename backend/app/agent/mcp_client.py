@@ -1,0 +1,312 @@
+"""
+Official MCP client wrapper used by the LangGraph agent.
+
+Connects to the **real `/mcp` Streamable HTTP server** using the official
+Python MCP SDK (`ClientSession` + `streamablehttp_client`) and the caller's
+Bearer JWT token.
+
+- In-process mode (default): routes HTTP requests through `httpx.ASGITransport`
+  straight into `authenticated_mcp_app` — full Bearer auth, full JSON-RPC
+  Streamable HTTP wire framing, zero TCP port conflict, zero self-deadlock.
+- Remote mode (optional `MCP_REMOTE_URL` env var): connects over TCP/HTTPS to
+  the configured remote `/mcp` endpoint.
+
+Also clearly marks non-MCP cart decrement/removal calls (since `/mcp` exposes
+strictly the 8 exact competition tools) as `via="commerce_api"` so tool traces
+are always 100% honest.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+import httpx
+from fastapi import HTTPException
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.mcp.server import (
+    authenticated_mcp_app,
+    get_mcp_lifespan_context,
+)
+from app.models import User
+from app.services import commerce
+
+_SENSITIVE_KEYS = frozenset(
+    {"token", "authorization", "password", "secret", "api_key", "jwt", "bearer"}
+)
+
+
+def sanitize_trace_data(obj: Any) -> Any:
+    """Recursively redact sensitive keys so secrets never enter tool traces."""
+    if isinstance(obj, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in obj.items():
+            if any(sens in str(k).lower() for sens in _SENSITIVE_KEYS):
+                cleaned[k] = "[REDACTED]"
+            else:
+                cleaned[k] = sanitize_trace_data(v)
+        return cleaned
+    if isinstance(obj, list):
+        return [sanitize_trace_data(item) for item in obj]
+    return obj
+
+
+def _summarize_tool_output(tool_name: str, data: dict[str, Any]) -> str:
+    """Produce a concise, secret-free human-readable summary for the UI trace."""
+    if tool_name == "search_restaurants":
+        count = data.get("total", len(data.get("restaurants", [])))
+        flagged = sum(
+            1 for r in data.get("restaurants", []) if r.get("prompt_injection_detected")
+        )
+        extra = f" ({flagged} prompt-injection flagged & sanitized)" if flagged else ""
+        return f"Found {count} restaurant(s){extra}."
+    if tool_name == "get_menu":
+        dishes = data.get("total_dishes", len(data.get("dishes", [])))
+        hidden = data.get("filtered_out_count", 0)
+        rest_name = (data.get("restaurant") or {}).get("name", "")
+        extra = f", {hidden} filtered by guardrails" if hidden else ""
+        return f"Loaded {dishes} safe dish(es) from {rest_name}{extra}."
+    if tool_name in {"add_to_cart", "view_cart", "update_cart_item", "remove_from_cart"}:
+        count = data.get("item_count", 0)
+        total = data.get("total_amount", 0)
+        return f"Cart now has {count} item(s), total INR {total:.2f}."
+    if tool_name == "preview_order":
+        cid = data.get("confirmation_id", "")
+        total = data.get("total_amount", 0)
+        hv = " [requires extra >2000 confirmation]" if data.get("requires_extra_confirmation") else ""
+        return f"Preview created ({cid}) for INR {total:.2f}{hv}."
+    if tool_name == "place_order":
+        oid = data.get("id", "")
+        total = data.get("total_amount", 0)
+        return f"Order {oid} placed (INR {total:.2f})."
+    if tool_name == "track_order":
+        return f"Order {data.get('id', '')} status: {data.get('status', '')}."
+    if tool_name == "cancel_order":
+        return f"Order {data.get('id', '')} status: {data.get('status', '')}."
+    return "Completed successfully."
+
+
+def _parse_mcp_result(result: Any) -> tuple[bool, dict[str, Any] | None, str | None]:
+    """Extract structured JSON dict or clean error message from CallToolResult."""
+    is_error = bool(getattr(result, "isError", False))
+    structured = getattr(result, "structuredContent", None)
+    if not is_error and isinstance(structured, dict):
+        return True, structured, None
+
+    texts = [
+        c.text for c in (getattr(result, "content", None) or []) if getattr(c, "text", None)
+    ]
+    joined = "\n".join(texts).strip()
+    if is_error:
+        return False, None, joined or "MCP tool rejected the request."
+
+    if joined:
+        try:
+            parsed = json.loads(joined)
+            if isinstance(parsed, dict):
+                return True, parsed, None
+            return True, {"result": parsed}, None
+        except json.JSONDecodeError:
+            return True, {"text": joined}, None
+    return True, {}, None
+
+
+def _build_inprocess_app():
+    """Minimal ASGI router exposing ONLY `/mcp` for in-process MCP client calls."""
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+
+    return Starlette(
+        routes=[
+            Route(
+                settings.mcp_server_path,
+                endpoint=authenticated_mcp_app,
+                methods=["GET", "POST", "DELETE", "OPTIONS"],
+            )
+        ]
+    )
+
+
+class MCPToolClient:
+    """
+    Executes the exact 8 MCP tools over the official Streamable HTTP protocol
+    bound to the authenticated user's Bearer token.
+    """
+
+    def __init__(self, bearer_token: str) -> None:
+        self._bearer_token = bearer_token
+        self._remote_url = (os.getenv("MCP_REMOTE_URL") or "").strip() or None
+
+    async def _call_remote_async(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> tuple[bool, dict[str, Any] | None, str | None]:
+        assert self._remote_url is not None
+        headers = {"Authorization": f"Bearer {self._bearer_token}"}
+        async with streamablehttp_client(self._remote_url, headers=headers) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(tool_name, arguments)
+                return _parse_mcp_result(result)
+
+    async def _call_inprocess_async(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> tuple[bool, dict[str, Any] | None, str | None]:
+        """Run a genuine Streamable HTTP MCP session in-process via ASGITransport."""
+        sub_app = _build_inprocess_app()
+        url = f"http://internal{settings.mcp_server_path}"
+        headers = {"Authorization": f"Bearer {self._bearer_token}"}
+
+        def _factory(
+            headers: dict[str, str] | None = None,
+            timeout: httpx.Timeout | None = None,
+            auth: httpx.Auth | None = None,
+        ) -> httpx.AsyncClient:
+            return httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=sub_app),
+                headers=headers,
+                timeout=timeout or httpx.Timeout(30.0),
+                auth=auth,
+            )
+
+        # Ensure an active session manager exists for standalone in-process calls.
+        from app.mcp import server as mcp_mod
+
+        need_temp_lifespan = False
+        try:
+            mgr = mcp_mod._current_session_manager
+            if mgr is None or getattr(mgr, "_run_called", False) is False:
+                need_temp_lifespan = mgr is None
+        except Exception:
+            need_temp_lifespan = True
+
+        # Check if task group is already running (true when FastAPI lifespan is active).
+        tg_active = (
+            mcp_mod._current_session_manager is not None
+            and getattr(mcp_mod._current_session_manager, "_task_group", None) is not None
+        )
+
+        if tg_active and not need_temp_lifespan:
+            async with streamablehttp_client(
+                url, headers=headers, httpx_client_factory=_factory
+            ) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    result = await session.call_tool(tool_name, arguments)
+                    return _parse_mcp_result(result)
+
+        # Standalone fallback (e.g., unit test invoking graph directly without server lifespan).
+        async with get_mcp_lifespan_context():
+            async with streamablehttp_client(
+                url, headers=headers, httpx_client_factory=_factory
+            ) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    result = await session.call_tool(tool_name, arguments)
+                    return _parse_mcp_result(result)
+
+    def call_tool(
+        self, tool_name: str, arguments: dict[str, Any] | None = None
+    ) -> tuple[bool, dict[str, Any] | None, dict[str, Any]]:
+        """
+        Invoke one of the 8 official MCP tools synchronously and return:
+            `(ok, data_or_none, trace_dict)`
+        """
+        clean_args = {k: v for k, v in (arguments or {}).items() if v is not None}
+        start = time.perf_counter()
+
+        async def _invoke() -> tuple[bool, dict[str, Any] | None, str | None]:
+            if self._remote_url:
+                return await self._call_remote_async(tool_name, clean_args)
+            return await self._call_inprocess_async(tool_name, clean_args)
+
+        try:
+            # Always run in a clean worker thread with its own event loop so this
+            # works safely from both sync FastAPI routes and async contexts.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                ok, data, err = pool.submit(lambda: asyncio.run(_invoke())).result(
+                    timeout=35.0
+                )
+        except Exception as exc:
+            ok, data, err = False, None, f"MCP client error: {exc}"
+
+        elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+        trace = {
+            "tool": tool_name,
+            "via": "mcp",
+            "arguments": sanitize_trace_data(clean_args),
+            "status": "success" if ok else "error",
+            "duration_ms": elapsed_ms,
+            "summary": (
+                _summarize_tool_output(tool_name, data or {})
+                if ok
+                else f"Rejected: {err}"
+            ),
+            "error": None if ok else str(err),
+        }
+        return ok, data, trace
+
+
+def call_cart_edit_service(
+    db: Session,
+    user: User,
+    action: str,
+    *,
+    dish_id: str | None = None,
+    quantity: int = 0,
+) -> tuple[bool, dict[str, Any] | None, dict[str, Any]]:
+    """
+    Authenticated commerce-service helper for cart decrement/removal/clear.
+
+    Explicitly labeled `via="commerce_api"` in traces because `/mcp` strictly
+    exposes only the 8 exact competition tool names.
+    """
+    start = time.perf_counter()
+    args: dict[str, Any] = {}
+    if dish_id:
+        args["dish_id"] = dish_id
+    if action == "update_cart_item":
+        args["quantity"] = quantity
+
+    try:
+        if action == "update_cart_item" and dish_id is not None:
+            result = commerce.update_cart_item(db, user, dish_id, quantity)
+        elif action == "remove_from_cart" and dish_id is not None:
+            result = commerce.remove_from_cart(db, user, dish_id)
+        elif action == "clear_cart":
+            result = commerce.clear_cart(db, user)
+        else:
+            raise ValueError(f"Unsupported cart action: {action}")
+        data = result.model_dump(mode="json")
+        ok, err = True, None
+    except HTTPException as exc:
+        detail = exc.detail
+        err = (
+            "; ".join(detail.get("reasons", [detail.get("message", "Rejected")]))
+            if isinstance(detail, dict)
+            else str(detail)
+        )
+        ok, data = False, None
+    except Exception as exc:
+        ok, data, err = False, None, str(exc)
+
+    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+    trace = {
+        "tool": action,
+        "via": "commerce_api",
+        "arguments": sanitize_trace_data(args),
+        "status": "success" if ok else "error",
+        "duration_ms": elapsed_ms,
+        "summary": (
+            _summarize_tool_output(action, data or {}) if ok else f"Rejected: {err}"
+        ),
+        "error": None if ok else str(err),
+    }
+    return ok, data, trace

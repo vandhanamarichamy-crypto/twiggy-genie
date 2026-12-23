@@ -1,0 +1,31 @@
+# ==========================================================
+# Twiggy Genie Backend Dependencies
+# ==========================================================
+# Install with: pip install -r backend/requirements.txt
+
+# Phase 2: Core API & Database
+fastapi==0.168.4
+uvicorn==0.58.0
+pydantic==2.14.4
+SQLAlchemy==2.1.10
+psycopg==3.3.10
+psycopg-binary==3.3.10
+python-dotenv==1.2.4
+PyYAML==6.0.5
+websockets==17.4
+
+# Phase 3: Authentication, Security & Testing
+pwdlib[argon2]==0.4.2
+argon2-cffi==25.1.0
+PyJWT==2.15.1
+email-validator==2.4.0
+pytest==9.2.0
+httpx==0.29.0
+
+# Phase 5: Official Python MCP SDK (Streamable HTTP)
+mcp==1.30.0
+
+# Phase 6: LangGraph Agent & Gemini Flash
+langgraph==1.3.5
+langchain-core==1.9.6
+langchain-google-genai==4.6.1
