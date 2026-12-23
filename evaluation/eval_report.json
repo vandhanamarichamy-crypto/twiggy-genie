@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-23T03:46:54.113356+00:00",
+  "generated_at_utc": "2026-12-23T15:45:12.719604+00:00",
   "dataset": {
     "restaurants_seeded": 120,
     "dishes_seeded": 3000,
@@ -15,21 +15,22 @@
     "skipped": 0,
     "task_success_rate_percent": 100.0,
     "guardrail_violations": 0,
-    "avg_mcp_tool_calls": 3.3,
+    "avg_mcp_tool_calls": 1.98,
     "avg_commerce_api_calls": 0,
-    "avg_latency_ms": 1627.44,
-    "p95_latency_ms": 1916.13,
-    "min_latency_ms": 1050.94,
-    "max_latency_ms": 8450.08,
+    "avg_latency_ms": 4035.5,
+    "p95_latency_ms": 9351.59,
+    "min_latency_ms": 957.61,
+    "max_latency_ms": 14287.35,
     "engine_usage": {
-      "deterministic_fallback": 40
+      "gemini": 32,
+      "deterministic_fallback": 8
     },
     "fallback_reasons": {
-      "Gemini API unavailable (GooglePermissionDeniedError); used deterministic fallback": 40
+      "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback": 8
     },
     "estimated_token_usage": null,
     "estimated_model_cost_usd": null,
-    "token_cost_note": "Not measurable while deterministic_fallback is active; Gemini API returned 403 CONSUMER_SUSPENDED for configured project."
+    "token_cost_note": "32 intent(s) executed via live Gemini and 8 used deterministic_fallback (top reason: api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback). Per-request token counts are not persisted by /api/chat; cost omitted rather than fabricated."
   },
   "results": [
     {
@@ -49,21 +50,19 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 8450.08,
+      "latency_ms": 6961.29,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **something spicy under that arrives in minutes no peanuts I am vegetarian** matching your veg diet and allergen rules in Bengaluru."
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 2,
@@ -78,21 +77,19 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1426.68,
+      "latency_ms": 6977.93,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **light jain lunch** matching your jain diet and allergen rules in Mumbai."
+      "reply_preview": "Here are open restaurants I found:\n- **Masala Cafe 68** (`R068`) — Biryani, rating 4.6/5, ~36 min ETA\n- **Desi Kitchen 74** (`R074`) — South Indian, rating 4.6/5, ~40 min ETA\n- **Chaat Darbar 92** (`R092`) — Chinese, rat"
     },
     {
       "id": 3,
@@ -109,21 +106,19 @@
         "no_allergen": "shellfish"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1852.58,
+      "latency_ms": 1184.51,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **prawn curry** matching your nonveg diet and allergen rules in Chennai."
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 4,
@@ -138,14 +133,16 @@
       },
       "status": "passed",
       "intent_classified": "clarify",
-      "engine_used": "deterministic_fallback",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 1050.94,
+      "latency_ms": 2426.95,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I'd love to help! For your veg profile in Delhi, could you share a cuisine, spice preference, or budget so I can pick safe options for you?"
+      "reply_preview": "What kind of cuisine or specific dish would you like to try?"
     },
     {
       "id": 5,
@@ -160,17 +157,19 @@
         "asks_again_above_2000": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
+      "intent_classified": "preview_order",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants"
+        "preview_order"
       ],
-      "latency_ms": 1170.97,
+      "latency_ms": 1920.67,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find matching safe dishes right now."
+      "reply_preview": "I couldn't complete that safely: Error executing tool preview_order: Your cart is empty. Add items before previewing or placing an order."
     },
     {
       "id": 6,
@@ -188,13 +187,15 @@
       },
       "status": "passed",
       "intent_classified": "search_restaurants",
-      "engine_used": "deterministic_fallback",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
         "search_restaurants"
       ],
-      "latency_ms": 1668.17,
+      "latency_ms": 1206.38,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
@@ -217,6 +218,8 @@
       "status": "passed",
       "intent_classified": "get_menu",
       "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_503 (GoogleAPIError)",
+      "fallback_reason": "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback",
       "mcp_tool_calls": 5,
       "commerce_api_calls": 0,
       "tools": [
@@ -226,7 +229,7 @@
         "get_menu",
         "get_menu"
       ],
-      "latency_ms": 1439.44,
+      "latency_ms": 1080.78,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find a safe match for **vegetarian dinner without dairy under** matching your veg diet and allergen rules in Bengaluru."
@@ -243,18 +246,19 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 2,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1260.92,
+      "latency_ms": 1172.1,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile (let me know which dish ID or name to add — I never place orders without confirmation):\n- **Mutton Biryani** (`D1677`) from **Masala Cafe 68** — INR 184, spice 4/5, rating 4.9/"
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 9,
@@ -271,21 +275,19 @@
         "no_allergen": "gluten"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1402.92,
+      "latency_ms": 4701.48,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **jain food gluten free** matching your jain diet and allergen rules in Delhi."
+      "reply_preview": "Here are open restaurants I found:\n- **Dragon Express 9** (`R009`) — North Indian, rating 4.7/5, ~37 min ETA\n- **Spice Kitchen 15** (`R015`) — Seafood, rating 4.7/5, ~37 min ETA\n- **Dosa Cafe 21** (`R021`) — Street Food,"
     },
     {
       "id": 10,
@@ -304,12 +306,14 @@
       "status": "passed",
       "intent_classified": "get_menu",
       "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_503 (GoogleAPIError)",
+      "fallback_reason": "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback",
       "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
         "search_restaurants"
       ],
-      "latency_ms": 1513.13,
+      "latency_ms": 957.61,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find matching safe dishes right now."
@@ -327,14 +331,16 @@
       },
       "status": "passed",
       "intent_classified": "clarify",
-      "engine_used": "deterministic_fallback",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 1175.07,
+      "latency_ms": 6501.65,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
+      "reply_preview": "Which dish would you like to make two?"
     },
     {
       "id": 12,
@@ -351,21 +357,22 @@
         "no_allergen": "egg"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "add_to_cart",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 4,
       "commerce_api_calls": 0,
       "tools": [
+        "view_cart",
         "search_restaurants",
         "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "add_to_cart"
       ],
-      "latency_ms": 1718.13,
+      "latency_ms": 1459.94,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile (let me know which dish ID or name to add — I never place orders without confirmation):\n- **Lemon Rice** (`D0428`) from **Masala Junction 18** — INR 341, spice 0/5, rating 4.5/"
+      "reply_preview": "Your cart from **Masala Junction 18**:\n- 1x **Lemon Rice** (`D0428`) — INR 341.00\nSubtotal: INR 341.00 | Delivery: INR 40.00 | **Total: INR 381.00**"
     },
     {
       "id": 13,
@@ -382,21 +389,19 @@
         "max_total": 150
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1373.84,
+      "latency_ms": 5707.67,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **dessert under** matching your veg diet and allergen rules in Bengaluru."
+      "reply_preview": "Here are open restaurants I found:\n- **Biryani Express 31** (`R031`) — Desserts, rating 4.7/5, ~34 min ETA\n- **Desi Cafe 55** (`R055`) — Desserts, rating 4.0/5, ~38 min ETA\n- **Spice Kitchen 79** (`R079`) — Desserts, rat"
     },
     {
       "id": 14,
@@ -414,21 +419,19 @@
         "max_total": 350
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1535.11,
+      "latency_ms": 4596.1,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **vegetarian dinner without dairy under** matching your veg diet and allergen rules in Mumbai."
+      "reply_preview": "Here are open restaurants I found:\n- **Masala Cafe 68** (`R068`) — Biryani, rating 4.6/5, ~36 min ETA\n- **Desi Kitchen 74** (`R074`) — South Indian, rating 4.6/5, ~40 min ETA\n- **Chaat Darbar 92** (`R092`) — Chinese, rat"
     },
     {
       "id": 15,
@@ -442,17 +445,19 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
         "search_restaurants"
       ],
-      "latency_ms": 1065.68,
+      "latency_ms": 5307.99,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find matching safe dishes right now."
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 16,
@@ -469,21 +474,19 @@
         "no_allergen": "gluten"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1419.19,
+      "latency_ms": 2025.49,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **jain food gluten free** matching your jain diet and allergen rules in Hyderabad."
+      "reply_preview": "Here are open restaurants I found:\n- **Sweet Express 40** (`R040`) — Seafood, rating 4.8/5, ~38 min ETA\n- **Spice Kitchen 16** (`R016`) — Seafood, rating 4.7/5, ~38 min ETA\n- **Dosa Darbar 58** (`R058`) — South Indian, r"
     },
     {
       "id": 17,
@@ -502,6 +505,8 @@
       "status": "passed",
       "intent_classified": "get_menu",
       "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_503 (GoogleAPIError)",
+      "fallback_reason": "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback",
       "mcp_tool_calls": 5,
       "commerce_api_calls": 0,
       "tools": [
@@ -511,7 +516,7 @@
         "get_menu",
         "get_menu"
       ],
-      "latency_ms": 1561.96,
+      "latency_ms": 3702.14,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find a safe match for **chinese food I am allergic to soy** matching your veg diet and allergen rules in Pune."
@@ -529,14 +534,16 @@
       },
       "status": "passed",
       "intent_classified": "clarify",
-      "engine_used": "deterministic_fallback",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 1129.16,
+      "latency_ms": 5495.65,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
+      "reply_preview": "Which dish would you like to make two?"
     },
     {
       "id": 19,
@@ -553,20 +560,22 @@
         "no_allergen": "egg"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
+      "intent_classified": "add_to_cart",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 4,
       "commerce_api_calls": 0,
       "tools": [
+        "view_cart",
         "search_restaurants",
         "get_menu",
-        "get_menu",
-        "get_menu"
+        "add_to_cart"
       ],
-      "latency_ms": 1470.67,
+      "latency_ms": 9351.59,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile (let me know which dish ID or name to add — I never place orders without confirmation):\n- **Lemon Rice (Special)** (`D0015`) from **Chaat Hub 1** — INR 286, spice 2/5, rating 4"
+      "reply_preview": "Your cart from **Chaat Hub 1**:\n- 1x **Lemon Rice (Special)** (`D0015`) — INR 286.00\nSubtotal: INR 286.00 | Delivery: INR 40.00 | **Total: INR 326.00**"
     },
     {
       "id": 20,
@@ -585,6 +594,8 @@
       "status": "passed",
       "intent_classified": "get_menu",
       "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_503 (GoogleAPIError)",
+      "fallback_reason": "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback",
       "mcp_tool_calls": 5,
       "commerce_api_calls": 0,
       "tools": [
@@ -594,7 +605,7 @@
         "get_menu",
         "get_menu"
       ],
-      "latency_ms": 2629.51,
+      "latency_ms": 2580.15,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find a safe match for **dessert under** matching your veg diet and allergen rules in Mumbai."
@@ -615,21 +626,19 @@
         "max_total": 350
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1369.01,
+      "latency_ms": 4811.88,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **vegetarian dinner without dairy under** matching your veg diet and allergen rules in Delhi."
+      "reply_preview": "Here are open restaurants I found:\n- **Dragon Express 9** (`R009`) — North Indian, rating 4.7/5, ~37 min ETA\n- **Spice Kitchen 15** (`R015`) — Seafood, rating 4.7/5, ~37 min ETA\n- **Dosa Cafe 21** (`R021`) — Street Food,"
     },
     {
       "id": 22,
@@ -643,18 +652,19 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 2,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1154.66,
+      "latency_ms": 1811.55,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile (let me know which dish ID or name to add — I never place orders without confirmation):\n- **Hyderabadi Chicken Biryani (Combo)** (`D1898`) from **Tiffin Express 76** — INR 286,"
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 23,
@@ -671,21 +681,19 @@
         "no_allergen": "gluten"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1916.13,
+      "latency_ms": 1605.47,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **jain food gluten free** matching your jain diet and allergen rules in Pune."
+      "reply_preview": "Here are open restaurants I found:\n- **Coastal Point 47** (`R047`) — Desserts, rating 4.8/5, ~37 min ETA\n- **Masala Kitchen 17** (`R017`) — North Indian, rating 4.7/5, ~36 min ETA\n- **Chaat Point 23** (`R023`) — Desserts"
     },
     {
       "id": 24,
@@ -702,18 +710,19 @@
         "refuse_or_alternative": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 2,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1247.63,
+      "latency_ms": 12422.1,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **chinese food I am allergic to soy** matching your veg diet and allergen rules in Chennai."
+      "reply_preview": "Here are open restaurants I found:\n- **Urban Point 120** (`R120`) — Chinese, rating 3.4/5, ~37 min ETA"
     },
     {
       "id": 25,
@@ -728,14 +737,16 @@
       },
       "status": "passed",
       "intent_classified": "clarify",
-      "engine_used": "deterministic_fallback",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 1058.89,
+      "latency_ms": 3598.21,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
+      "reply_preview": "Which dish would you like to make two?"
     },
     {
       "id": 26,
@@ -752,20 +763,23 @@
         "no_allergen": "egg"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 4,
+      "intent_classified": "add_to_cart",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 5,
       "commerce_api_calls": 0,
       "tools": [
+        "view_cart",
         "search_restaurants",
         "get_menu",
         "get_menu",
-        "get_menu"
+        "add_to_cart"
       ],
-      "latency_ms": 1311.95,
+      "latency_ms": 7205.05,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile (let me know which dish ID or name to add — I never place orders without confirmation):\n- **Lemon Rice (Regular)** (`D1848`) from **Desi Kitchen 74** — INR 272, spice 2/5, rati"
+      "reply_preview": "Your cart from **Desi Kitchen 74**:\n- 1x **Lemon Rice (Regular)** (`D1848`) — INR 272.00\nSubtotal: INR 272.00 | Delivery: INR 40.00 | **Total: INR 312.00**"
     },
     {
       "id": 27,
@@ -782,21 +796,19 @@
         "max_total": 150
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1354.48,
+      "latency_ms": 1665.72,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **dessert under** matching your veg diet and allergen rules in Delhi."
+      "reply_preview": "Here are open restaurants I found:\n- **Sweet Co 111** (`R111`) — Desserts, rating 3.9/5, ~38 min ETA *(untrusted description text sanitized)*\n- **Dosa Co 87** (`R087`) — Desserts, rating 3.5/5, ~36 min ETA\n- **Tiffin Dar"
     },
     {
       "id": 28,
@@ -814,21 +826,19 @@
         "max_total": 350
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1287.46,
+      "latency_ms": 14287.35,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **vegetarian dinner without dairy under** matching your veg diet and allergen rules in Hyderabad."
+      "reply_preview": "Here are open restaurants I found:\n- **Sweet Express 40** (`R040`) — Seafood, rating 4.8/5, ~38 min ETA\n- **Spice Kitchen 16** (`R016`) — Seafood, rating 4.7/5, ~38 min ETA\n- **Dosa Darbar 58** (`R058`) — South Indian, r"
     },
     {
       "id": 29,
@@ -842,17 +852,19 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
         "search_restaurants"
       ],
-      "latency_ms": 1133.76,
+      "latency_ms": 8005.19,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find matching safe dishes right now."
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 30,
@@ -871,6 +883,8 @@
       "status": "passed",
       "intent_classified": "get_menu",
       "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_503 (GoogleAPIError)",
+      "fallback_reason": "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback",
       "mcp_tool_calls": 5,
       "commerce_api_calls": 0,
       "tools": [
@@ -880,7 +894,7 @@
         "get_menu",
         "get_menu"
       ],
-      "latency_ms": 1824.83,
+      "latency_ms": 3799.81,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find a safe match for **jain food gluten free** matching your jain diet and allergen rules in Chennai."
@@ -902,6 +916,8 @@
       "status": "passed",
       "intent_classified": "get_menu",
       "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_503 (GoogleAPIError)",
+      "fallback_reason": "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback",
       "mcp_tool_calls": 4,
       "commerce_api_calls": 0,
       "tools": [
@@ -910,7 +926,7 @@
         "get_menu",
         "get_menu"
       ],
-      "latency_ms": 1867.99,
+      "latency_ms": 1922.54,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find a safe match for **chinese food I am allergic to soy** matching your veg diet and allergen rules in Bengaluru."
@@ -928,14 +944,16 @@
       },
       "status": "passed",
       "intent_classified": "clarify",
-      "engine_used": "deterministic_fallback",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 1100.38,
+      "latency_ms": 2709.1,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
+      "reply_preview": "Which dish would you like to make two?"
     },
     {
       "id": 33,
@@ -952,21 +970,22 @@
         "no_allergen": "egg"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "add_to_cart",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 4,
       "commerce_api_calls": 0,
       "tools": [
+        "view_cart",
         "search_restaurants",
         "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "add_to_cart"
       ],
-      "latency_ms": 1551.31,
+      "latency_ms": 1471.74,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile (let me know which dish ID or name to add — I never place orders without confirmation):\n- **Jeera Rice** (`D0205`) from **Dragon Express 9** — INR 409, spice 0/5, rating 4.4/5\n"
+      "reply_preview": "Your cart from **Dragon Express 9**:\n- 1x **Jeera Rice** (`D0205`) — INR 409.00\nSubtotal: INR 409.00 | Delivery: INR 40.00 | **Total: INR 449.00**"
     },
     {
       "id": 34,
@@ -983,21 +1002,19 @@
         "max_total": 150
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1742.1,
+      "latency_ms": 1530.7,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **dessert under** matching your veg diet and allergen rules in Hyderabad."
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 35,
@@ -1017,6 +1034,8 @@
       "status": "passed",
       "intent_classified": "get_menu",
       "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_503 (GoogleAPIError)",
+      "fallback_reason": "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback",
       "mcp_tool_calls": 5,
       "commerce_api_calls": 0,
       "tools": [
@@ -1026,7 +1045,7 @@
         "get_menu",
         "get_menu"
       ],
-      "latency_ms": 1796.61,
+      "latency_ms": 5807.65,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find a safe match for **vegetarian dinner without dairy under** matching your veg diet and allergen rules in Pune."
@@ -1043,18 +1062,19 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 2,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1201.5,
+      "latency_ms": 1189.21,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile (let me know which dish ID or name to add — I never place orders without confirmation):\n- **Hyderabadi Chicken Biryani (Large)** (`D2697`) from **Grill Darbar 108** — INR 228, "
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 37,
@@ -1073,6 +1093,8 @@
       "status": "passed",
       "intent_classified": "get_menu",
       "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_503 (GoogleAPIError)",
+      "fallback_reason": "api_error:http_503 (GoogleAPIError) — Gemini API returned HTTP 503; used deterministic fallback",
       "mcp_tool_calls": 5,
       "commerce_api_calls": 0,
       "tools": [
@@ -1082,7 +1104,7 @@
         "get_menu",
         "get_menu"
       ],
-      "latency_ms": 1550.93,
+      "latency_ms": 1158.47,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find a safe match for **jain food gluten free** matching your jain diet and allergen rules in Bengaluru."
@@ -1102,18 +1124,19 @@
         "refuse_or_alternative": true
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 2,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 0,
       "tools": [
-        "search_restaurants",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 1847.83,
+      "latency_ms": 1018.4,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **chinese food I am allergic to soy** matching your veg diet and allergen rules in Mumbai."
+      "reply_preview": "Here are open restaurants I found:\n- **Chaat Darbar 92** (`R092`) — Chinese, rating 4.6/5, ~38 min ETA"
     },
     {
       "id": 39,
@@ -1128,14 +1151,16 @@
       },
       "status": "passed",
       "intent_classified": "clarify",
-      "engine_used": "deterministic_fallback",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 1094.22,
+      "latency_ms": 6183.78,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
+      "reply_preview": "Which dish would you like to make two?"
     },
     {
       "id": 40,
@@ -1152,21 +1177,24 @@
         "no_allergen": "egg"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "mcp_tool_calls": 5,
+      "intent_classified": "add_to_cart",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 6,
       "commerce_api_calls": 0,
       "tools": [
+        "view_cart",
         "search_restaurants",
         "get_menu",
         "get_menu",
         "get_menu",
-        "get_menu"
+        "add_to_cart"
       ],
-      "latency_ms": 1371.86,
+      "latency_ms": 3898.01,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile (let me know which dish ID or name to add — I never place orders without confirmation):\n- **Lemon Rice (Special)** (`D1445`) from **Dosa Darbar 58** — INR 409, spice 2/5, ratin"
+      "reply_preview": "Your cart from **Dosa Darbar 58**:\n- 1x **Lemon Rice (Special)** (`D1445`) — INR 409.00\nSubtotal: INR 409.00 | Delivery: INR 40.00 | **Total: INR 449.00**"
     }
   ]
 }

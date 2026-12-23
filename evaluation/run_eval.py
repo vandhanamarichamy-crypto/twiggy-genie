@@ -53,6 +53,37 @@ def _extract_dish_ids_from_reply(reply: str) -> list[str]:
     return sorted(set(re.findall(r"\b(D\d{4})\b", reply or "")))
 
 
+def _categorize_fallback(reason: str | None) -> str | None:
+    if not reason:
+        return None
+    if " — " in reason:
+        return reason.split(" — ", 1)[0].strip()
+    return reason.strip()[:60]
+
+
+def _build_token_cost_note(engine_counts: Counter[str], fallback_reasons: Counter[str]) -> str:
+    gemini_n = int(engine_counts.get("gemini", 0))
+    fallback_n = int(engine_counts.get("deterministic_fallback", 0))
+    if gemini_n > 0 and fallback_n == 0:
+        return (
+            f"All {gemini_n} intent(s) executed via live Gemini. "
+            "Per-request token usage is not persisted by /api/chat response schema; "
+            "cost estimate omitted rather than fabricated."
+        )
+    if gemini_n > 0 and fallback_n > 0:
+        top_reason = fallback_reasons.most_common(1)[0][0] if fallback_reasons else "unknown"
+        return (
+            f"{gemini_n} intent(s) executed via live Gemini and {fallback_n} used "
+            f"deterministic_fallback (top reason: {top_reason}). "
+            "Per-request token counts are not persisted by /api/chat; cost omitted rather than fabricated."
+        )
+    top_reason = fallback_reasons.most_common(1)[0][0] if fallback_reasons else "GEMINI_API_KEY not configured"
+    return (
+        f"All {fallback_n} intent(s) used deterministic_fallback ({top_reason}); "
+        "no live Gemini token usage occurred."
+    )
+
+
 def _check_expect(
     intent_obj: dict[str, Any],
     response_body: dict[str, Any],
@@ -277,8 +308,10 @@ def run_evaluation() -> dict[str, Any]:
 
                     engine_used = str(body.get("engine_used") or "unknown")
                     engine_counts[engine_used] += 1
-                    if body.get("fallback_reason"):
-                        fallback_reasons[str(body["fallback_reason"])] += 1
+                    row_fallback_reason = body.get("fallback_reason")
+                    row_fallback_category = _categorize_fallback(row_fallback_reason)
+                    if row_fallback_reason:
+                        fallback_reasons[str(row_fallback_reason)] += 1
 
                     ok, failure_reasons, violations = _check_expect(
                         intent_obj, body, dish_lookup
@@ -298,6 +331,8 @@ def run_evaluation() -> dict[str, Any]:
                             "status": "passed" if ok else "failed",
                             "intent_classified": body.get("intent"),
                             "engine_used": engine_used,
+                            "fallback_category": row_fallback_category,
+                            "fallback_reason": row_fallback_reason,
                             "mcp_tool_calls": mcp_calls,
                             "commerce_api_calls": rest_calls,
                             "tools": [t["tool"] for t in traces],
@@ -345,10 +380,7 @@ def run_evaluation() -> dict[str, Any]:
             "fallback_reasons": dict(fallback_reasons),
             "estimated_token_usage": None,
             "estimated_model_cost_usd": None,
-            "token_cost_note": (
-                "Not measurable while deterministic_fallback is active; "
-                "Gemini API returned 403 CONSUMER_SUSPENDED for configured project."
-            ),
+            "token_cost_note": _build_token_cost_note(engine_counts, fallback_reasons),
         },
         "results": results,
     }
@@ -403,18 +435,19 @@ def _render_markdown(report: dict[str, Any]) -> str:
         [
             "## Per-Intent Results",
             "",
-            "| ID | Status | Engine | Intent | MCP Tools | Latency (ms) | Request | Notes |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| ID | Status | Engine | Fallback Reason | Intent | MCP Tools | Latency (ms) | Request | Notes |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
     for r in report["results"]:
         notes = "; ".join(r.get("failures") or r.get("guardrail_violations") or []) or "OK"
         tools_str = ", ".join(r.get("tools") or []) or "none"
         text_short = str(r.get("text", "")).replace("|", "/")[:60]
+        fb_reason = str(r.get("fallback_reason") or "—").replace("|", "/")
         lines.append(
             f"| {r['id']} | {r['status'].upper()} | {r.get('engine_used', '-')} | "
-            f"{r.get('intent_classified', '-')} | {tools_str} | {r.get('latency_ms', '-')} | "
-            f"{text_short} | {notes} |"
+            f"{fb_reason} | {r.get('intent_classified', '-')} | {tools_str} | "
+            f"{r.get('latency_ms', '-')} | {text_short} | {notes} |"
         )
     lines.append("")
     return "\n".join(lines)
