@@ -31,10 +31,11 @@ This repository includes [render.yaml](../render.yaml).
    - `DATABASE_URL` = your Neon connection string
    - `JWT_SECRET_KEY` = auto-generated strong random hex string
    - `GEMINI_API_KEY` = active Google AI Studio API key (`https://aistudio.google.com/apikey`)
-   - `GEMINI_MODEL` = `gemini-2.0-flash`
-   - `ALLOWED_ORIGINS` = `https://<your-vercel-app>.vercel.app` (comma-separated if adding preview domains)
+   - `GEMINI_MODEL` = `gemini-3.5-flash-lite` *(rollback option: `gemini-3.5-flash`)*
+   - `ALLOWED_ORIGINS` = `https://<your-vercel-app>.vercel.app` (exact origin, comma-separated if adding preview domains, no trailing slash)
    - `APP_ENV` = `production`
    - `DEBUG` = `false`
+   - Startup uses `python -m app.services.seed --if-empty && uvicorn app.main:app --host 0.0.0.0 --port $PORT` so Render cold starts skip re-seeding once all 120 restaurants and 3,000 dishes exist (while still safely filling an empty or incomplete DB).
 4. Verify after deploy:
    - `GET https://<your-render-service>.onrender.com/health` → `{"status":"healthy","service":"Twiggy Genie API"}`
    - `POST https://<your-render-service>.onrender.com/api/eval/token` returns `{"token": "..."}`

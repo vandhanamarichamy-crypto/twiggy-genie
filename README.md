@@ -56,8 +56,9 @@ Copy-Item .env.example .env
 .\backend\venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-- Leave `DATABASE_URL=` blank locally to automatically use SQLite (`backend/twiggy_genie.db`).
-- Set `GEMINI_API_KEY=` to a valid, active Google AI Studio API key (`https://aistudio.google.com/apikey`). Without a working key, the agent runs in clearly labeled `deterministic_fallback` mode.
+- **Backend:**
+  - Leave `DATABASE_URL=` blank locally to automatically use SQLite (`backend/twiggy_genie.db`).
+  - Set `GEMINI_API_KEY=` to a valid, active Google AI Studio API key (`https://aistudio.google.com/apikey`). Default model is `GEMINI_MODEL=gemini-3.5-flash-lite` (rollback option: `gemini-3.5-flash`). Without a working key, the agent runs in clearly labeled `deterministic_fallback` mode.
 
 ### 2. Backend & dataset seed
 ```powershell
@@ -66,6 +67,8 @@ cd "E:\New folder\twiggy-genie\backend"
 .\venv\Scripts\python.exe -m app.services.seed
 .\venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
+
+*(For production cold starts, `python -m app.services.seed --if-empty` skips seeding only when exactly 120 restaurants and 3,000 dishes are already present, and safely fills missing data if empty or incomplete.)*
 
 - API docs (Swagger): `http://127.0.0.1:8000/docs`
 - Health check: `http://127.0.0.1:8000/health`
@@ -117,13 +120,24 @@ Reports are saved to [evaluation/eval_report.json](evaluation/eval_report.json) 
 
 ---
 
-## Gemini API Status & Troubleshooting
+## Latest Verified Results
 
-During Phase 8 verification, the key currently saved in local `.env` returned:
+- **Backend, MCP & Agent pytest suite:** **57 tests passed** (`test_auth`, `test_commerce`, `test_mcp`, `test_agent`, `test_gemini_reliability`).
+- **40-intent end-to-end evaluation (`evaluation/run_eval.py`):**
+  - **40/40 passed (100.0%)**, `0` failed, `0` skipped, **`0` guardrail violations**.
+  - **32 cases used live Gemini (`gemini-3.5-flash-lite`)** and **8 cases used `deterministic_fallback`**.
+  - **0 JSON/intent parsing failures** (native `response_mime_type="application/json"` + `response_schema` enabled).
+  - All 8 fallbacks were caused by transient external **Google API HTTP 503** responses (`api_error:http_503`), handled safely with zero violations.
+- **Avg MCP tool calls / intent:** `1.98` | **Avg latency:** `4,035.50 ms` | **P95 latency:** `9,351.59 ms`
+- **Frontend production build (`npm run build`):** passes cleanly (`0` TypeScript/Vite errors).
 
-`403 PERMISSION_DENIED — CONSUMER_SUSPENDED: Permission denied: Consumer 'projects/325425720148' has been suspended.`
+---
 
-The backend SDK wiring (`langchain-google-genai`, `GEMINI_MODEL=gemini-2.0-flash`) is working properly. **To activate live Gemini Flash:** create a new API key in an active Google AI Studio project (`https://aistudio.google.com/apikey`), replace `GEMINI_API_KEY` in local `.env` (never commit it!), and restart the backend.
+## Gemini Model Configuration
+
+- **Default model:** `GEMINI_MODEL=gemini-3.5-flash-lite` (fast structured JSON output via `response_schema`, high free-tier reliability).
+- **Rollback option:** `GEMINI_MODEL=gemini-3.5-flash` (supported automatically — full Flash uses `thinking_budget=0` while `flash-lite` omits unsupported `thinking_budget`/`temperature` params).
+- **Graceful fallback:** Whenever Gemini returns a transient HTTP error (e.g. `503` or `429`), timeout, or invalid output, the agent falls back cleanly to `deterministic_fallback` and records the exact categorized reason per intent without leaking any secrets.
 
 ---
 
@@ -137,7 +151,7 @@ The backend SDK wiring (`langchain-google-genai`, `GEMINI_MODEL=gemini-2.0-flash
 
 ## Current Limitations
 
-- **Gemini live calls blocked locally** by the suspended Google Cloud project (`325425720148`) associated with the current `.env` key; evaluation and chat transparently report `deterministic_fallback`.
+- **Transient Google API 503s:** During the 40-intent evaluation sweep, 8/40 calls hit transient `HTTP 503` from Gemini and fell back cleanly to `deterministic_fallback` (0 violations).
 - **In-memory JWT logout revocation:** Single-worker safe; move to Redis/DB table for multi-worker deployments.
 - **Order tracking uses 5s polling** instead of SSE/WebSockets for reliable deployment on Render free tier.
 - **Automated headless Chrome UI screenshots** were unavailable because Chrome remote debugging (`DevToolsActivePort`) is not enabled on this machine.

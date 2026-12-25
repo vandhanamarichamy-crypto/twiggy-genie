@@ -11,10 +11,12 @@ so duplicates are never created.
 
 Usage (from `backend/`):
     python -m app.services.seed
+    python -m app.services.seed --if-empty   # fast cold-start check for Render/Neon
 """
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +27,9 @@ from app.config import settings
 from app.database import SessionLocal, check_db_connection, engine, init_db
 from app.models import Dish, Restaurant
 from app.services.data_loader import load_dishes, load_restaurants
+
+EXPECTED_RESTAURANT_COUNT = 120
+EXPECTED_DISH_COUNT = 3000
 
 
 @dataclass
@@ -37,6 +42,7 @@ class SeedSummary:
     dishes_unchanged: int = 0
     total_restaurants_in_db: int = 0
     total_dishes_in_db: int = 0
+    skipped: bool = False
 
 
 def _normalize_allergens(raw: Any) -> list[str] | None:
@@ -139,8 +145,16 @@ def seed_database(db: Session) -> SeedSummary:
 def run_seed(
     target_engine: Engine | None = None,
     session_factory: sessionmaker[Session] | None = None,
+    *,
+    if_empty: bool = False,
 ) -> SeedSummary:
-    """Initialize tables and run the idempotent dataset seed."""
+    """
+    Initialize tables and run the idempotent dataset seed.
+
+    When `if_empty=True`, skips seeding ONLY if the database already contains
+    the expected 120 restaurants and 3,000 dishes. If empty or incomplete,
+    safely runs the full idempotent upsert to fill any missing records.
+    """
     active_engine = target_engine or engine
     active_session_factory = session_factory or SessionLocal
 
@@ -148,12 +162,40 @@ def run_seed(
     init_db(active_engine)
 
     with active_session_factory() as db:
+        if if_empty:
+            r_count = int(db.scalar(select(func.count(Restaurant.id))) or 0)
+            d_count = int(db.scalar(select(func.count(Dish.id))) or 0)
+            if r_count == EXPECTED_RESTAURANT_COUNT and d_count == EXPECTED_DISH_COUNT:
+                return SeedSummary(
+                    total_restaurants_in_db=r_count,
+                    total_dishes_in_db=d_count,
+                    skipped=True,
+                )
         return seed_database(db)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Seed Twiggy Genie dataset into the database.")
+    parser.add_argument(
+        "--if-empty",
+        action="store_true",
+        help=(
+            f"Skip seeding if DB already has exactly {EXPECTED_RESTAURANT_COUNT} restaurants "
+            f"and {EXPECTED_DISH_COUNT} dishes; otherwise safely seed missing data."
+        ),
+    )
+    args = parser.parse_args(argv)
+
     print(f"Database backend: {settings.database_backend_label}")
-    summary = run_seed()
+    summary = run_seed(if_empty=args.if_empty)
+    if summary.skipped:
+        print(
+            f"Seed skipped (--if-empty): DB already populated with "
+            f"{summary.total_restaurants_in_db} restaurants and "
+            f"{summary.total_dishes_in_db} dishes."
+        )
+        return
+
     print(
         f"Restaurants -> inserted: {summary.restaurants_inserted}, "
         f"updated: {summary.restaurants_updated}, "
