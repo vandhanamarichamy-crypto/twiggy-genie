@@ -40,7 +40,7 @@ export function HomePage() {
     return () => {
       active = false
     }
-  }, [user?.city, user?.diet, user?.default_budget])
+  }, [user?.city, user?.diet, user?.is_vegan, user?.allergens, user?.default_budget])
 
   const handleAdd = async (dishId: string) => {
     await addItem(dishId, 1)
@@ -55,7 +55,7 @@ export function HomePage() {
           <div>
             <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-[#FFF1F3]">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Profile guardrails active: {user?.diet.toUpperCase()}
+              Profile guardrails active: {(user?.is_vegan ? 'VEGAN' : user?.diet || 'veg').toUpperCase()}
               {user?.allergens.length ? ` • No ${user.allergens.join(', ')}` : ''}
             </p>
             <h1 className="mt-3 font-display text-2xl font-extrabold sm:text-3xl">

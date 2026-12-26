@@ -325,17 +325,23 @@ def call_dish_search_service(
     query: str | None = None,
     city: str | None = None,
     cuisine: str | None = None,
+    diet: str | None = None,
     jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
+    exclude_allergens: list[str] | None = None,
     max_price: float | None = None,
     min_spice: int | None = None,
     max_spice: int | None = None,
     max_eta_minutes: int | None = None,
+    strict_dish_name: bool | None = None,
     limit: int = 8,
 ) -> tuple[bool, dict[str, Any] | None, dict[str, Any]]:
     """
     Authenticated cross-restaurant safe dish discovery using shared
-    `commerce.search_dishes()`. Enforces diet, Jain, allergen, missing-allergen,
-    and open-restaurant rules strictly on the backend.
+    `commerce.search_dishes_with_diagnostics()`. Enforces diet, Vegan, Jain,
+    no-onion-garlic, allergen, missing-allergen, contradiction, and
+    open-restaurant rules strictly on the backend.
     """
     start = time.perf_counter()
     args: dict[str, Any] = {
@@ -344,7 +350,11 @@ def call_dish_search_service(
             "query": query,
             "city": city,
             "cuisine": cuisine,
+            "diet": diet,
             "jain_only": jain_only or None,
+            "vegan_only": vegan_only or None,
+            "no_onion_garlic": no_onion_garlic or None,
+            "exclude_allergens": exclude_allergens or None,
             "max_price": max_price,
             "min_spice": min_spice,
             "max_spice": max_spice,
@@ -353,6 +363,11 @@ def call_dish_search_service(
         }.items()
         if v is not None
     }
+    effective_strict = (
+        bool(query and query.strip())
+        if strict_dish_name is None
+        else bool(strict_dish_name)
+    )
     try:
         diag = commerce.search_dishes_with_diagnostics(
             db=db,
@@ -360,14 +375,18 @@ def call_dish_search_service(
             query=query,
             city=city,
             cuisine=cuisine,
+            veg_type=diet,
             jain_only=jain_only,
+            vegan_only=vegan_only,
+            no_onion_garlic=no_onion_garlic,
+            exclude_allergens=exclude_allergens,
             max_price=max_price,
             min_spice=min_spice,
             max_spice=max_spice,
             open_only=True,
             max_eta_minutes=max_eta_minutes,
             safe_only=True,
-            strict_dish_name=bool(query and query.strip()),
+            strict_dish_name=effective_strict,
             limit=limit,
         )
         data = {

@@ -25,8 +25,11 @@ from sqlalchemy.orm import Session, selectinload
 from app.config import settings
 from app.guardrails.food_safety import (
     compute_cart_hash,
+    effective_diet_label,
     inspect_untrusted_text,
     requires_high_value_confirmation,
+    resolve_effective_constraints,
+    restaurant_has_safe_dish,
     validate_dish_for_user,
 )
 from app.models import (
@@ -152,33 +155,29 @@ def _dish_response(
     user: User | None = None,
     extra_excluded_allergens: list[str] | None = None,
     check_open: bool = False,
+    *,
+    diet_override: str | None = None,
+    jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
 ) -> DishResponse:
     safety_info: DishSafetyInfo | None = None
     allergen_status = "unknown" if dish.allergens is None else "verified"
+    has_override = bool(
+        diet_override or jain_only or vegan_only or no_onion_garlic or extra_excluded_allergens
+    )
 
-    if user is not None:
+    if user is not None or has_override:
         check = validate_dish_for_user(
             dish=dish,
             user=user,
             restaurant=restaurant,
             extra_excluded_allergens=extra_excluded_allergens,
             check_open=check_open,
-        )
-        allergen_status = check.allergen_status
-        safety_info = DishSafetyInfo(**check.to_dict())
-    elif extra_excluded_allergens:
-        # Anonymous filter check against explicit excluded allergens.
-        temp_user = User(
-            id="anon",
-            name="anon",
-            email="anon@local",
-            password_hash="",
-            city="",
-            diet="nonveg",
-            allergens=extra_excluded_allergens,
-        )
-        check = validate_dish_for_user(
-            dish=dish, user=temp_user, restaurant=restaurant, check_open=False
+            diet_override=diet_override,
+            jain_only=jain_only,
+            vegan_only=vegan_only,
+            no_onion_garlic=no_onion_garlic,
         )
         allergen_status = check.allergen_status
         safety_info = DishSafetyInfo(**check.to_dict())
@@ -244,6 +243,10 @@ def _clean_city_or_422(raw: str | None) -> str | None:
 def _clean_diet_or_422(raw: str | None) -> str | None:
     if raw is None or not raw.strip():
         return None
+    lowered = raw.strip().lower()
+    # Preserve 'vegan' distinctly from 'veg' so vegan dairy/egg/honey checks are never dropped.
+    if lowered in {"vegan", "plant-based", "plant based"}:
+        return "vegan"
     try:
         return normalize_diet(raw)
     except ValueError as exc:
@@ -251,6 +254,15 @@ def _clean_diet_or_422(raw: str | None) -> str | None:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
+
+
+def _dishes_by_restaurant(db: Session, restaurant_ids: list[str]) -> dict[str, list[Dish]]:
+    if not restaurant_ids:
+        return {}
+    grouped: dict[str, list[Dish]] = {r_id: [] for r_id in restaurant_ids}
+    for dish in db.scalars(select(Dish).where(Dish.restaurant_id.in_(restaurant_ids))).all():
+        grouped.setdefault(dish.restaurant_id, []).append(dish)
+    return grouped
 
 
 # =====================================================================
@@ -268,15 +280,32 @@ def search_restaurants(
     max_price_band: int | None = None,
     is_open: bool | None = None,
     max_eta_minutes: int | None = None,
+    diet: str | None = None,
+    jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
+    exclude_allergens: list[str] | None = None,
+    safe_only: bool = True,
     limit: int = 20,
     offset: int = 0,
 ) -> RestaurantListResponse:
-    """Search and filter restaurants safely with parameterized ORM queries."""
+    """
+    Search and filter restaurants safely with parameterized ORM queries.
+
+    When an authenticated user has dietary/allergen restrictions (e.g., Jain,
+    Vegan, Vegetarian, or allergies) OR explicit dietary/allergen filters are
+    supplied, restaurants with ZERO dishes passing `validate_dish_for_user()`
+    are excluded so Jain users never see Seafood/Biryani/Chinese restaurants
+    with no Jain options.
+    """
     stmt = select(Restaurant)
 
     clean_city = _clean_city_or_422(city)
     if clean_city:
         stmt = stmt.where(Restaurant.city == clean_city)
+
+    clean_diet = _clean_diet_or_422(diet)
+    clean_excluded = _clean_allergens_or_422(exclude_allergens)
 
     if cuisine and cuisine.strip():
         stmt = stmt.where(Restaurant.cuisine.ilike(f"%{cuisine.strip()}%"))
@@ -305,9 +334,45 @@ def search_restaurants(
     stmt = stmt.order_by(Restaurant.is_open.desc(), Restaurant.rating.desc(), Restaurant.id)
     restaurants = db.scalars(stmt).all()
 
-    prep_map = _avg_prep_by_restaurant(db, [r.id for r in restaurants])
+    rest_ids = [r.id for r in restaurants]
+    prep_map = _avg_prep_by_restaurant(db, rest_ids)
+
+    # Check if we need to verify that each restaurant has >= 1 safe dish.
+    base_diet, req_jain, req_vegan, req_nog, eff_allergens, _ = resolve_effective_constraints(
+        user,
+        diet_override=clean_diet,
+        jain_only=jain_only,
+        vegan_only=vegan_only,
+        no_onion_garlic=no_onion_garlic,
+        extra_excluded_allergens=clean_excluded,
+    )
+    must_verify_safe_menu = bool(
+        safe_only
+        and (
+            base_diet != "nonveg"
+            or req_jain
+            or req_vegan
+            or req_nog
+            or len(eff_allergens) > 0
+        )
+    )
+    dishes_map = _dishes_by_restaurant(db, rest_ids) if must_verify_safe_menu else {}
+
     summaries: list[RestaurantSummaryResponse] = []
     for rest in restaurants:
+        if must_verify_safe_menu:
+            has_safe, _ = restaurant_has_safe_dish(
+                rest,
+                dishes_map.get(rest.id, []),
+                user,
+                diet_override=clean_diet,
+                jain_only=jain_only,
+                vegan_only=vegan_only,
+                no_onion_garlic=no_onion_garlic,
+                extra_excluded_allergens=clean_excluded,
+            )
+            if not has_safe:
+                continue
         summary = _restaurant_summary(rest, prep_map.get(rest.id, 20), user)
         if max_eta_minutes is not None and summary.eta.eta_minutes > int(max_eta_minutes):
             continue
@@ -341,6 +406,8 @@ def get_menu(
     query: str | None = None,
     veg_type: str | None = None,
     jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
     exclude_allergens: list[str] | None = None,
     max_price: float | None = None,
     max_prep_minutes: int | None = None,
@@ -349,7 +416,7 @@ def get_menu(
     max_spice: int | None = None,
     safe_only: bool = True,
 ) -> MenuResponse:
-    """Retrieve a restaurant's menu with dietary, allergen, price, and spice filters."""
+    """Retrieve a restaurant's menu with unified dietary, allergen, price, and spice filters."""
     rest = db.get(Restaurant, restaurant_id.strip().upper())
     if rest is None:
         raise HTTPException(
@@ -362,15 +429,8 @@ def get_menu(
 
     stmt = select(Dish).where(Dish.restaurant_id == rest.id)
     if query and query.strip():
-        stmt = stmt.where(Dish.name.ilike(f"%{query.strip()}%"))
-    if clean_diet == "jain":
-        stmt = stmt.where(Dish.veg_type == "veg", Dish.jain_friendly.is_(True))
-    elif clean_diet == "veg":
-        stmt = stmt.where(Dish.veg_type == "veg")
-    elif clean_diet == "egg":
-        stmt = stmt.where(Dish.veg_type.in_(["veg", "egg"]))
-    if jain_only:
-        stmt = stmt.where(Dish.veg_type == "veg", Dish.jain_friendly.is_(True))
+        terms = expand_food_query_terms(query)
+        stmt = stmt.where(or_(*[Dish.name.ilike(f"%{t}%") for t in terms]))
     if max_price is not None:
         stmt = stmt.where(Dish.price <= float(max_price))
     if max_prep_minutes is not None:
@@ -409,6 +469,10 @@ def get_menu(
             user=user,
             extra_excluded_allergens=clean_excluded,
             check_open=False,
+            diet_override=clean_diet,
+            jain_only=jain_only,
+            vegan_only=vegan_only,
+            no_onion_garlic=no_onion_garlic,
         )
         if safe_only and item.safety is not None and not item.safety.allowed:
             filtered_out += 1
@@ -418,7 +482,7 @@ def get_menu(
     if filtered_out > 0:
         notes.append(
             f"{filtered_out} dish(es) were hidden because they violated dietary or "
-            "allergen safety rules (including any dishes with missing allergen data)."
+            "allergen safety rules (including any dishes with missing/contradictory metadata)."
         )
 
     return MenuResponse(
@@ -511,6 +575,8 @@ def search_dishes_with_diagnostics(
     cuisine: str | None = None,
     veg_type: str | None = None,
     jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
     exclude_allergens: list[str] | None = None,
     max_price: float | None = None,
     max_prep_minutes: int | None = None,
@@ -523,9 +589,9 @@ def search_dishes_with_diagnostics(
     strict_dish_name: bool = True,
     limit: int = 30,
 ) -> dict[str, Any]:
-    """Search dishes across restaurants and report WHY results may be empty.
+    """Search dishes across restaurants using centralized fail-closed validation.
 
-    Never relaxes dietary, Jain, allergen, or missing-allergen guardrails.
+    Never relaxes dietary, Vegan, Jain, onion/garlic, allergen, or missing-allergen guardrails.
     """
     clean_city = _clean_city_or_422(city)
     clean_diet = _clean_diet_or_422(veg_type)
@@ -568,41 +634,29 @@ def search_dishes_with_diagnostics(
     safety_reason_flags: set[str] = set()
 
     for dish, rest in city_rows:
-        # Check explicit numeric/diet query filters first
-        if clean_diet == "jain" and not (dish.veg_type == "veg" and dish.jain_friendly):
-            excluded_by_safety += 1
-            safety_reason_flags.add("Jain requirement")
-            continue
-        if clean_diet == "veg" and dish.veg_type != "veg":
-            excluded_by_safety += 1
-            safety_reason_flags.add("vegetarian diet")
-            continue
-        if clean_diet == "egg" and dish.veg_type not in ("veg", "egg"):
-            excluded_by_safety += 1
-            safety_reason_flags.add("eggetarian diet")
-            continue
-        if jain_only and not (dish.veg_type == "veg" and dish.jain_friendly):
-            excluded_by_safety += 1
-            safety_reason_flags.add("Jain requirement")
-            continue
-
         item = _dish_response(
             dish=dish,
             restaurant=rest,
             user=user,
             extra_excluded_allergens=clean_excluded,
             check_open=open_only,
+            diet_override=clean_diet,
+            jain_only=jain_only,
+            vegan_only=vegan_only,
+            no_onion_garlic=no_onion_garlic,
         )
         if safe_only and item.safety is not None and not item.safety.allowed:
             excluded_by_safety += 1
             joined = " ".join(item.safety.reasons).lower()
-            if "unknown" in joined or "missing" in joined:
-                safety_reason_flags.add("missing allergen information")
+            if "unknown" in joined or "missing" in joined or "malformed" in joined:
+                safety_reason_flags.add("missing/malformed allergen information")
+            elif "dairy" in joined or "honey" in joined or "vegan" in joined:
+                safety_reason_flags.add("vegan requirement")
             elif "allergen" in joined:
                 safety_reason_flags.add("declared allergen restriction")
-            elif "jain" in joined:
-                safety_reason_flags.add("Jain requirement")
-            elif "veg" in joined or "diet" in joined:
+            elif "jain" in joined or "onion" in joined or "garlic" in joined or "root vegetable" in joined:
+                safety_reason_flags.add("Jain / no-onion-garlic requirement")
+            elif "seafood" in joined or "meat" in joined or "veg" in joined or "diet" in joined:
                 safety_reason_flags.add("dietary restriction")
             elif "closed" in joined:
                 safety_reason_flags.add("restaurant closed")
@@ -633,7 +687,6 @@ def search_dishes_with_diagnostics(
         if len(results) >= limit:
             break
 
-    # If still evaluating reason counts when we stopped early, it doesn't matter because len(results) > 0.
     return {
         "dishes": results,
         "matched_terms": terms,
@@ -654,6 +707,8 @@ def search_dishes(
     cuisine: str | None = None,
     veg_type: str | None = None,
     jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
     exclude_allergens: list[str] | None = None,
     max_price: float | None = None,
     max_prep_minutes: int | None = None,
@@ -665,7 +720,7 @@ def search_dishes(
     safe_only: bool = True,
     limit: int = 30,
 ) -> list[DishResponse]:
-    """Search dishes across restaurants with dietary, allergen, alias, and ETA filtering."""
+    """Search dishes across restaurants with dietary, Vegan, Jain, allergen, alias, and ETA filtering."""
     diag = search_dishes_with_diagnostics(
         db=db,
         user=user,
@@ -674,6 +729,8 @@ def search_dishes(
         cuisine=cuisine,
         veg_type=veg_type,
         jain_only=jain_only,
+        vegan_only=vegan_only,
+        no_onion_garlic=no_onion_garlic,
         exclude_allergens=exclude_allergens,
         max_price=max_price,
         max_prep_minutes=max_prep_minutes,
@@ -700,6 +757,9 @@ def recommend_dishes(
     min_spice: int | None = None,
     max_spice: int | None = None,
     jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
+    exclude_allergens: list[str] | None = None,
     limit: int = 5,
 ) -> RecommendationListResponse:
     """
@@ -707,7 +767,18 @@ def recommend_dishes(
     """
     effective_city = _clean_city_or_422(city) if city else user.city
     effective_budget = max_price if max_price is not None else user.default_budget
-    effective_jain = jain_only or user.diet == "jain"
+    user_diet_label = effective_diet_label(user)
+    effective_jain = jain_only or user_diet_label == "jain"
+    effective_vegan = vegan_only or user_diet_label == "vegan"
+    clean_req_allergens = _clean_allergens_or_422(exclude_allergens)
+    _, _, _, _, effective_allergens, _ = resolve_effective_constraints(
+        user,
+        diet_override="vegan" if effective_vegan else user.diet,
+        jain_only=effective_jain,
+        vegan_only=effective_vegan,
+        no_onion_garlic=no_onion_garlic,
+        extra_excluded_allergens=clean_req_allergens,
+    )
 
     candidates = search_dishes(
         db=db,
@@ -715,8 +786,11 @@ def recommend_dishes(
         query=query,
         city=effective_city,
         cuisine=cuisine,
-        veg_type=user.diet,
+        veg_type="vegan" if effective_vegan else user.diet,
         jain_only=effective_jain,
+        vegan_only=effective_vegan,
+        no_onion_garlic=no_onion_garlic,
+        exclude_allergens=clean_req_allergens,
         max_price=effective_budget,
         min_spice=min_spice,
         max_spice=max_spice,
@@ -727,6 +801,9 @@ def recommend_dishes(
     )
 
     scored: list[RecommendationResponse] = []
+    applied_diet_label = (
+        "jain" if effective_jain else ("vegan" if effective_vegan else user_diet_label)
+    )
     for dish_resp in candidates:
         # Transparent scoring: dish rating + faster prep + value inside budget.
         rating_score = dish_resp.rating * 2.0
@@ -737,15 +814,17 @@ def recommend_dishes(
         total_score = round(rating_score + speed_score + budget_score, 2)
 
         reasons: list[str] = [
-            f"matches your {user.diet} diet",
+            f"matches your {applied_diet_label} diet",
             f"from open restaurant {dish_resp.restaurant_name}",
             f"rated {dish_resp.rating}/5",
             f"INR {dish_resp.price:.0f}",
         ]
-        if dish_resp.jain_friendly:
+        if dish_resp.jain_friendly and effective_jain:
             reasons.append("Jain-friendly")
-        if user.allergens:
-            reasons.append(f"free from {', '.join(user.allergens)}")
+        if effective_vegan:
+            reasons.append("dairy/egg/honey-free")
+        if effective_allergens:
+            reasons.append(f"free from {', '.join(effective_allergens)}")
         if dish_resp.eta:
             reasons.append(f"~{dish_resp.eta.eta_minutes} min ETA ({dish_resp.eta.eta_method})")
 
@@ -762,8 +841,8 @@ def recommend_dishes(
     return RecommendationListResponse(
         total=len(top),
         profile_applied={
-            "diet": user.diet,
-            "allergens": user.allergens,
+            "diet": applied_diet_label,
+            "allergens": effective_allergens,
             "city": effective_city,
             "budget": effective_budget,
         },

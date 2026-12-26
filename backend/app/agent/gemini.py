@@ -84,6 +84,10 @@ class IntentClassification(BaseModel):
     min_spice: int | None = None
     max_spice: int | None = None
     jain_only: bool = False
+    vegan_only: bool = False
+    no_onion_garlic: bool = False
+    diet_filter: str | None = None
+    exclude_allergens: list[str] | None = None
     order_id: str | None = None
     action: str | None = None
     use_last: bool = False
@@ -321,9 +325,16 @@ def classify_intent_with_gemini(
             f"Memory: {json.dumps(compact_mem)}\n"
             f"Recent: {json.dumps(recent_messages[-4:])}\n"
             f"Message: {json.dumps(user_message)}\n"
-            "Rules: Set `query` to null when only cuisine/city/diet are specified; only set `query` "
-            "for a specific restaurant name or dish keyword (e.g. 'I want to eat chaat' -> intent='get_menu', query='chaat'; "
+            "Rules: Set `query` to null when only cuisine/city/diet/allergen exclusions are specified "
+            "(e.g. 'I want Jain food' -> intent='get_menu', jain_only=true, query=null; "
+            "'I want vegan food' -> intent='get_menu', vegan_only=true, query=null; "
+            "'something without onion and garlic' -> intent='get_menu', no_onion_garlic=true, query=null; "
+            "'no peanut dishes' -> intent='get_menu', exclude_allergens=['peanut'], query=null; "
+            "'find gluten free food' -> intent='get_menu', exclude_allergens=['gluten'], query=null). "
+            "Only set `query` for a specific restaurant name or dish keyword "
+            "(e.g. 'I want to eat chaat' -> intent='get_menu', query='chaat'; "
             "'I want two plates of pani puri' -> intent='get_menu', query='pani puri', quantity=2). "
+            "Never put negated ingredients (like 'onion', 'garlic', 'peanut') into `query`. "
             "For 'track my latest/recent/last order', 'where is my order?', 'has my last order been delivered?' "
             "set intent='track_order', use_latest=true. For 'track my Chaat Hub order' set intent='track_order', "
             "restaurant_name='Chaat Hub'. "

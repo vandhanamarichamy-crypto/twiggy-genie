@@ -431,7 +431,7 @@ export function ChatPage() {
                   Twiggy Genie AI
                 </h1>
                 <p className="truncate text-[11px] text-stone-500">
-                  {user?.diet.toUpperCase()} • {user?.city}
+                  {(user?.is_vegan ? 'VEGAN' : user?.diet || 'veg').toUpperCase()} • {user?.city}
                   {user?.allergens.length ? ` • No ${user.allergens.join(', ')}` : ''}
                 </p>
               </div>

@@ -37,9 +37,13 @@ from app.agent.mcp_client import (
     call_recent_orders_service,
 )
 from app.agent.state import GenieState
-from app.guardrails.food_safety import inspect_untrusted_text
+from app.guardrails.food_safety import (
+    effective_diet_label,
+    inspect_untrusted_text,
+    is_user_vegan,
+)
 from app.models import User
-from app.schemas.auth import CITY_CANONICAL_MAP
+from app.schemas.auth import ALLERGEN_ALIASES, CITY_CANONICAL_MAP
 
 _CUISINES = [
     "South Indian",
@@ -178,16 +182,123 @@ def _extract_spice(text: str) -> tuple[int | None, int | None]:
     return None, None
 
 
+_NOG_TERMS: tuple[str, ...] = (
+    "root vegetables",
+    "root vegetable",
+    "root veg",
+    "sweet potato",
+    "shakarkandi",
+    "beetroot",
+    "potatoes",
+    "potato",
+    "onions",
+    "onion",
+    "garlic",
+    "lahsun",
+    "lehsun",
+    "pyaaz",
+    "pyaz",
+    "aloo",
+    "alu",
+    "batata",
+    "carrots",
+    "carrot",
+    "gajar",
+    "radish",
+    "mooli",
+    "turnip",
+    "ginger",
+    "adrak",
+    "beet",
+    "yam",
+    "shallot",
+    "scallion",
+    "leek",
+    "chive",
+)
+
+
+def _extract_dietary_and_allergen_constraints(text: str) -> tuple[dict[str, Any], str]:
+    """
+    Extract explicit dietary & allergen exclusions in a single unified pass so
+    mixed negation lists (e.g. 'Vegetarian food without peanut and onion',
+    'No dairy, soy, onion or garlic', 'Food without peanuts or gluten',
+    'No onion and garlic, please') capture EVERY excluded term without leaking
+    negated ingredients into positive dish queries.
+    """
+    lower = text.lower()
+    constraints: dict[str, Any] = {}
+    cleaned = text
+
+    # Unified negation clause matcher covering ALL 7 allergen aliases AND onion/garlic/root terms.
+    alias_keys = sorted(ALLERGEN_ALIASES.keys(), key=len, reverse=True)
+    nog_keys = sorted(_NOG_TERMS, key=len, reverse=True)
+    combined_keys = sorted(set(alias_keys) | set(nog_keys), key=len, reverse=True)
+    combined_alt = "|".join(re.escape(k) for k in combined_keys)
+
+    neg_clause_re = re.compile(
+        rf"\b(?:no|without|avoid|allergic\s+to|free\s+(?:of|from))\s+(?:any\s+)?((?:{combined_alt})(?:\s*(?:,|and|or|&|/)\s*(?:{combined_alt}))*)\b"
+        rf"|\b((?:{combined_alt})(?:\s*(?:,|and|or|&|/)\s*(?:{combined_alt}))*)[- ]free\b",
+        re.IGNORECASE,
+    )
+
+    excluded_allergens: list[str] = []
+    has_nog = False
+    for m in neg_clause_re.finditer(cleaned):
+        phrase = (m.group(1) or m.group(2) or "").lower()
+        # Check onion/garlic/root terms inside this negated clause
+        for nog_term in nog_keys:
+            if re.search(rf"\b{re.escape(nog_term)}\b", phrase):
+                has_nog = True
+                break
+        # Check allergen aliases inside this negated clause (mask matched spans so
+        # 'tree nut' doesn't leave partial tokens, and multi-allergen lists capture all)
+        for key in alias_keys:
+            if re.search(rf"\b{re.escape(key)}\b", phrase):
+                canon = ALLERGEN_ALIASES[key]
+                if canon not in excluded_allergens:
+                    excluded_allergens.append(canon)
+
+    if has_nog:
+        constraints["no_onion_garlic"] = True
+    if excluded_allergens:
+        constraints["exclude_allergens"] = sorted(excluded_allergens)
+    if has_nog or excluded_allergens:
+        cleaned = neg_clause_re.sub(" ", cleaned)
+
+    # Explicit dietary flags (never relax profile; backend takes strictest intersection).
+    # Avoid matching 'vegan' inside 'non-vegan'.
+    if re.search(r"\bjain\b", lower):
+        constraints["jain_only"] = True
+        cleaned = re.sub(r"\bjain\b", " ", cleaned, flags=re.IGNORECASE)
+    if re.search(r"(?<!non[- ])\b(vegan|plant[- ]based)\b", lower):
+        constraints["vegan_only"] = True
+        cleaned = re.sub(r"(?<!non[- ])\b(vegan|plant[- ]based)\b", " ", cleaned, flags=re.IGNORECASE)
+    if re.search(r"\b(non[- ]?veg(?:etarian)?)\b", lower):
+        constraints["diet_filter"] = "nonveg"
+        cleaned = re.sub(r"\b(non[- ]?veg(?:etarian)?)\b", " ", cleaned, flags=re.IGNORECASE)
+    elif re.search(r"\b(eggetarian|egg[- ]only)\b", lower):
+        constraints["diet_filter"] = "egg"
+        cleaned = re.sub(r"\b(eggetarian|egg[- ]only)\b", " ", cleaned, flags=re.IGNORECASE)
+    elif re.search(r"\b(pure\s+veg|vegetarian|veg)\b", lower):
+        constraints["diet_filter"] = "veg"
+        cleaned = re.sub(r"\b(pure\s+veg|vegetarian|veg)\b", " ", cleaned, flags=re.IGNORECASE)
+
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return constraints, cleaned
+
+
 def _extract_dish_phrase_for_add(text: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", text)
+    _, without_constraints = _extract_dietary_and_allergen_constraints(text)
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", without_constraints)
     cleaned = re.sub(
-        r"\b(please|can you|could you|i want to eat|i want to order|i want to|i want|would like to eat|would like to|craving|feeling like|eat|plates? of|bowls? of|cups? of|orders? of|servings? of|add|order|get me|give me|find me|find|show me|show|search for|search|some|more|also|and|actually|to my cart|to cart|from the menu|for two)\b",
+        r"\b(please|can you|could you|i want to eat|i want to order|i want to|i want|would like to eat|would like to|craving|feeling like|eat|plates? of|bowls? of|cups? of|orders? of|servings? of|add|order|get me|give me|find me|find|show me|show|search for|search|some|more|also|and|actually|to my cart|to cart|from the menu|for two|near me|nearby)\b",
         " ",
         cleaned,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(
-        r"\b(under|below|less than|within|max|budget|without|no|free|with|in|at|from|of|arrives?|minutes?|mins?)\b",
+        r"\b(something|anything|everything|food|foods|dish|dishes|item|items|option|options|meal|meals|places?|restaurants?|good|best|safe|friendly|style|under|below|less than|within|max|budget|without|no|free|with|in|at|from|of|arrives?|minutes?|mins?)\b",
         " ",
         cleaned,
         flags=re.IGNORECASE,
@@ -297,8 +408,8 @@ def _deterministic_classify(
         params["min_spice"] = min_spice
     if max_spice is not None:
         params["max_spice"] = max_spice
-    if "jain" in lower:
-        params["jain_only"] = True
+    diet_constraints, _ = _extract_dietary_and_allergen_constraints(raw)
+    params.update(diet_constraints)
 
     # 3. Decline pending confirmation
     if any(p in lower for p in _DECLINE_PHRASES) or (
@@ -437,8 +548,19 @@ def _deterministic_classify(
         return "search_restaurants", params, False, None
 
     # 15. Ambiguous request -> ask clarifying question instead of guessing!
-    if any(p in lower for p in _AMBIGUOUS_PHRASES) or (len(raw.split()) <= 2 and not city and not cuisine and max_price is None):
-        if any(kw in lower for kw in ("restaurant", "restaurants", "food", "places", "biryani", "dosa", "idly", "idli", "chaat", "pani", "puri", "vada", "paneer", "prawn", "dessert", "lunch", "dinner", "chinese", "south indian", "north indian")):
+    #     NOTE: Never treat explicit dietary/allergen queries (e.g. "something without onion and garlic") as ambiguous!
+    has_explicit_dietary = bool(
+        params.get("jain_only")
+        or params.get("vegan_only")
+        or params.get("no_onion_garlic")
+        or params.get("diet_filter")
+        or params.get("exclude_allergens")
+    )
+    if not has_explicit_dietary and (
+        any(p in lower for p in _AMBIGUOUS_PHRASES)
+        or (len(raw.split()) <= 2 and not city and not cuisine and max_price is None)
+    ):
+        if any(kw in lower for kw in ("restaurant", "restaurants", "food", "places", "biryani", "dosa", "idly", "idli", "chaat", "pani", "puri", "vada", "paneer", "prawn", "fish", "crab", "seafood", "chicken", "mutton", "dessert", "lunch", "dinner", "chinese", "south indian", "north indian")):
             pass
         else:
             return (
@@ -451,14 +573,14 @@ def _deterministic_classify(
             )
 
     # 16. Dish/food request with filters -> search restaurants + menu to present safe options (never auto-order!)
-    _DISH_TERMS = ("dosa", "idly", "idli", "vada", "chaat", "pani puri", "biryani", "curry", "rice", "dessert", "juice", "paneer", "prawn", "noodles", "tikka", "pizza", "sushi", "burger")
+    _DISH_TERMS = ("dosa", "idly", "idli", "vada", "chaat", "pani puri", "biryani", "curry", "rice", "dessert", "juice", "paneer", "prawn", "prawns", "fish", "crab", "shrimp", "seafood", "chicken", "mutton", "egg", "noodles", "tikka", "pizza", "sushi", "burger", "paratha", "chole", "sambar", "upma", "khichdi", "rasmalai", "brownie", "chikki", "salad", "dal", "dabeli", "pav")
     if any(
         kw in lower
-        for kw in ("restaurant", "restaurants", "places", "find", "show", "search", "open", "nearby", "good")
+        for kw in ("restaurant", "restaurants", "places", "open", "nearby")
     ) and not any(kw in lower for kw in _DISH_TERMS):
         return "search_restaurants", params, False, None
 
-    # Dish discovery fallback (e.g., "I want to eat chaat", "I want two plates of pani puri")
+    # Dish discovery fallback (e.g., "I want to eat chaat", "I want Jain food", "without onion and garlic")
     qty = _extract_quantity(lower)
     if qty is not None and any(p in lower for p in ("plate", "plates", "bowl", "bowls", "cup", "cups", "serving", "servings", "i want")):
         params["quantity"] = qty
@@ -539,6 +661,10 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         if fallback_reason is None or "GEMINI_API_KEY is missing" not in fallback_reason:
             calls_made += 1
 
+        # ALWAYS merge deterministic dietary/allergen safety exclusions extracted from raw user text
+        # so an LLM mistake can NEVER drop "jain", "vegan", "no onion/garlic", or "no peanut"!
+        text_constraints, _ = _extract_dietary_and_allergen_constraints(msg)
+
         if gemini_result is not None:
             intent = str(gemini_result.get("intent"))
             needs_clar = intent == "clarify"
@@ -547,6 +673,26 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 k: v for k, v in gemini_result.items()
                 if k not in {"intent", "clarification_question"} and v is not None
             }
+            # Merge deterministic dietary/allergen constraints strictly (never relax)
+            if text_constraints.get("jain_only"):
+                params["jain_only"] = True
+            if text_constraints.get("vegan_only"):
+                params["vegan_only"] = True
+            if text_constraints.get("no_onion_garlic"):
+                params["no_onion_garlic"] = True
+            # Explicit diet filter from user text ALWAYS overrides Gemini's diet_filter
+            # for this turn (saved profile restrictions remain strictest on the backend).
+            if text_constraints.get("diet_filter"):
+                params["diet_filter"] = text_constraints["diet_filter"]
+            merged_excl = sorted(
+                set(params.get("exclude_allergens") or [])
+                | set(text_constraints.get("exclude_allergens") or [])
+            )
+            if merged_excl:
+                params["exclude_allergens"] = merged_excl
+            # Clean negated/diet-only strings out of LLM `query` (e.g. 'Jain food' -> None)
+            if params.get("query") and not _extract_dish_phrase_for_add(str(params["query"])):
+                params.pop("query", None)
             # Deterministic safety guard: never blindly modify quantity without a known dish.
             if intent == "modify_cart" and params.get("action") == "set_quantity" and not mem.get("last_dish_id"):
                 intent = "clarify"
@@ -609,6 +755,13 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         order_options: list[dict[str, Any]] = []
         order_result = state.get("order_result")
 
+        # Unified per-turn safety constraints (strictly intersected with user profile on backend!)
+        turn_diet = params.get("diet_filter") or params.get("diet")
+        turn_jain = bool(params.get("jain_only") or profile.get("diet") == "jain")
+        turn_vegan = bool(params.get("vegan_only") or profile.get("is_vegan") or profile.get("diet") == "vegan")
+        turn_nog = bool(params.get("no_onion_garlic") or turn_jain)
+        turn_excl_algs = list(params.get("exclude_allergens") or []) or None
+
         # --- search_restaurants ---
         if intent == "search_restaurants":
             search_args = {
@@ -617,6 +770,11 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 "cuisine": params.get("cuisine"),
                 "is_open": True,
                 "max_eta_minutes": params.get("max_eta_minutes"),
+                "diet": turn_diet,
+                "jain_only": turn_jain or None,
+                "vegan_only": turn_vegan or None,
+                "no_onion_garlic": turn_nog or None,
+                "exclude_allergens": turn_excl_algs,
                 "limit": 8,
             }
             ok, data, trace = mcp_client.call_tool("search_restaurants", search_args)
@@ -644,7 +802,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                                 ),
                             }
                         )
-                # When query is a food/dish term (e.g. "chaat", "idly", "pani puri"), also search actual dishes!
+                # When query is a food/dish term (e.g. "chaat", "idly", "pani puri", "seafood"), also search actual dishes!
                 q_str = (params.get("query") or "").strip()
                 if q_str and len(q_str.split()) <= 3:
                     eff_city = params.get("city") or profile.get("city")
@@ -654,11 +812,16 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                         query=q_str,
                         city=eff_city,
                         cuisine=params.get("cuisine"),
-                        jain_only=bool(params.get("jain_only") or profile.get("diet") == "jain"),
+                        diet=turn_diet,
+                        jain_only=turn_jain,
+                        vegan_only=turn_vegan,
+                        no_onion_garlic=turn_nog,
+                        exclude_allergens=turn_excl_algs,
                         max_price=params.get("max_price"),
                         min_spice=params.get("min_spice"),
                         max_spice=params.get("max_spice"),
                         max_eta_minutes=params.get("max_eta_minutes"),
+                        strict_dish_name=True,
                         limit=6,
                     )
                     if d_ok and d_data:
@@ -683,7 +846,16 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                                         seen_rids.append(d["restaurant_id"])
                                 sr2_ok, sr2_data, sr2_trace = mcp_client.call_tool(
                                     "search_restaurants",
-                                    {"city": eff_city, "is_open": True, "limit": 30},
+                                    {
+                                        "city": eff_city,
+                                        "is_open": True,
+                                        "diet": turn_diet,
+                                        "jain_only": turn_jain or None,
+                                        "vegan_only": turn_vegan or None,
+                                        "no_onion_garlic": turn_nog or None,
+                                        "exclude_allergens": turn_excl_algs,
+                                        "limit": 30,
+                                    },
                                 )
                                 traces.append(sr2_trace)
                                 if sr2_ok and sr2_data:
@@ -709,7 +881,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
             else:
                 outputs["error"] = trace.get("error")
 
-        # --- get_menu (direct restaurant OR parallel safe dish discovery across city) ---
+        # --- get_menu (direct restaurant OR safe dish discovery across city) ---
         elif intent == "get_menu":
             rest_id = params.get("restaurant_id")
             if params.get("max_spice") is not None:
@@ -722,7 +894,11 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
             if rest_id:
                 menu_args = {
                     "restaurant_id": rest_id,
-                    "jain_only": bool(params.get("jain_only") or profile.get("diet") == "jain"),
+                    "veg_type": turn_diet,
+                    "jain_only": turn_jain,
+                    "vegan_only": turn_vegan,
+                    "no_onion_garlic": turn_nog,
+                    "exclude_allergens": turn_excl_algs,
                     "max_price": params.get("max_price"),
                     "min_spice": params.get("min_spice"),
                     "max_spice": max_spice,
@@ -776,11 +952,16 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     query=query_text or None,
                     city=eff_city,
                     cuisine=params.get("cuisine"),
-                    jain_only=bool(params.get("jain_only") or profile.get("diet") == "jain"),
+                    diet=turn_diet,
+                    jain_only=turn_jain,
+                    vegan_only=turn_vegan,
+                    no_onion_garlic=turn_nog,
+                    exclude_allergens=turn_excl_algs,
                     max_price=params.get("max_price"),
                     min_spice=params.get("min_spice"),
                     max_spice=max_spice,
                     max_eta_minutes=params.get("max_eta_minutes"),
+                    strict_dish_name=bool(query_text),
                     limit=8,
                 )
                 traces.append(d_trace)
@@ -790,7 +971,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     dish_cards = [{**d, "suggested_quantity": sugg_qty} for d in found_dishes[:6]]
                     outputs["discovered_dishes"] = dish_cards
                     outputs["suggested_quantity"] = sugg_qty
-                    # Fetch matching restaurant cards in parallel via official MCP search_restaurants
+                    # Hydrate ONLY the open restaurants that own those verified safe dishes!
                     seen_rest_ids: list[str] = []
                     for d in dish_cards:
                         rid = d.get("restaurant_id")
@@ -798,7 +979,16 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                             seen_rest_ids.append(rid)
                     sr_ok, sr_data, sr_trace = mcp_client.call_tool(
                         "search_restaurants",
-                        {"city": eff_city, "is_open": True, "limit": 20},
+                        {
+                            "city": eff_city,
+                            "is_open": True,
+                            "diet": turn_diet,
+                            "jain_only": turn_jain or None,
+                            "vegan_only": turn_vegan or None,
+                            "no_onion_garlic": turn_nog or None,
+                            "exclude_allergens": turn_excl_algs,
+                            "limit": 40,
+                        },
                     )
                     traces.append(sr_trace)
                     if sr_ok and sr_data:
@@ -894,7 +1084,16 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     else:
                         sr_ok, sr_data, sr_trace = mcp_client.call_tool(
                             "search_restaurants",
-                            {"city": params.get("city") or profile.get("city"), "is_open": True, "limit": 5},
+                            {
+                                "city": params.get("city") or profile.get("city"),
+                                "is_open": True,
+                                "diet": turn_diet,
+                                "jain_only": turn_jain or None,
+                                "vegan_only": turn_vegan or None,
+                                "no_onion_garlic": turn_nog or None,
+                                "exclude_allergens": turn_excl_algs,
+                                "limit": 5,
+                            },
                         )
                         traces.append(sr_trace)
                         if sr_ok and sr_data:
@@ -902,7 +1101,16 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
 
                     for r_id in rest_ids_to_check:
                         gm_ok, gm_data, gm_trace = mcp_client.call_tool(
-                            "get_menu", {"restaurant_id": r_id, "safe_only": True}
+                            "get_menu",
+                            {
+                                "restaurant_id": r_id,
+                                "veg_type": turn_diet,
+                                "jain_only": turn_jain,
+                                "vegan_only": turn_vegan,
+                                "no_onion_garlic": turn_nog,
+                                "exclude_allergens": turn_excl_algs,
+                                "safe_only": True,
+                            },
                         )
                         traces.append(gm_trace)
                         if gm_ok and gm_data:
@@ -1612,7 +1820,8 @@ def run_genie_agent(
     initial_state: GenieState = {
         "user_id": user.id,
         "user_profile": {
-            "diet": user.diet,
+            "diet": effective_diet_label(user),
+            "is_vegan": is_user_vegan(user),
             "allergens": list(user.allergens or []),
             "city": user.city,
             "budget": user.default_budget,

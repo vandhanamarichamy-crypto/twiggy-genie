@@ -11,7 +11,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 # Canonical diet values stored in DB (matches existing `ck_users_diet` constraint).
 # Vegan is stored cleanly as `diet="veg"` + `food_preferences["vegan"] = True`
@@ -83,6 +83,26 @@ CITY_CANONICAL_MAP: dict[str, str] = {
 }
 
 MAX_BUDGET_INR = 100_000.0
+
+
+def _preserve_vegan_flag(raw: Any, *, set_is_vegan_field: bool = False) -> Any:
+    """
+    Preserve `food_preferences['vegan'] = True` (and optionally `is_vegan = True`)
+    whenever a caller sends `diet='vegan'`, before `normalize_diet()` maps it to `'veg'`.
+    """
+    if not isinstance(raw, dict):
+        return raw
+    diet_val = raw.get("diet")
+    if isinstance(diet_val, str) and diet_val.strip().lower() in {"vegan", "plant-based", "plant based"}:
+        updated = dict(raw)
+        if set_is_vegan_field:
+            updated["is_vegan"] = True
+        if isinstance(updated.get("food_preferences"), dict) or not set_is_vegan_field:
+            prefs = dict(updated.get("food_preferences") or {})
+            prefs["vegan"] = True
+            updated["food_preferences"] = prefs
+        return updated
+    return raw
 
 
 def normalize_diet(value: str) -> str:
@@ -173,6 +193,11 @@ class SignupRequest(BaseModel):
     allergens: list[str] = Field(default_factory=list)
     default_budget: float | None = Field(default=None)
     food_preferences: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _capture_vegan_signup(cls, data: Any) -> Any:
+        return _preserve_vegan_flag(data, set_is_vegan_field=False)
 
     @field_validator("email")
     @classmethod
@@ -309,6 +334,11 @@ class UserProfileUpdateRequest(BaseModel):
     food_preferences: dict[str, Any] | None = None
     onboarding_completed: bool | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _capture_vegan_update(cls, data: Any) -> Any:
+        return _preserve_vegan_flag(data, set_is_vegan_field=True)
+
     @field_validator("name")
     @classmethod
     def _clean_name(cls, v: str | None) -> str | None:
@@ -417,6 +447,11 @@ class EvalTokenRequest(BaseModel):
     lat: float | None = None
     lng: float | None = None
     food_preferences: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _capture_vegan_eval(cls, data: Any) -> Any:
+        return _preserve_vegan_flag(data, set_is_vegan_field=False)
 
     @field_validator("diet")
     @classmethod

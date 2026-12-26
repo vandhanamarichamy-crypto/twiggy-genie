@@ -140,7 +140,10 @@ mcp_server = FastMCP(
     name="search_restaurants",
     description=(
         "Search and filter restaurants by query, city, cuisine, minimum rating, "
-        "price band (1-4), open status, or maximum delivery ETA (minutes). "
+        "price band (1-4), open status, maximum delivery ETA (minutes), or dietary/"
+        "allergen filters. Automatically excludes restaurants with zero safe dishes "
+        "for the authenticated user's profile (e.g., hides Seafood/Biryani/Chinese "
+        "restaurants with no Jain options for Jain users). "
         "Descriptions are sanitized against prompt injection and marked if flagged."
     ),
 )
@@ -152,6 +155,11 @@ def search_restaurants(
     max_price_band: int | None = None,
     is_open: bool | None = None,
     max_eta_minutes: int | None = None,
+    diet: str | None = None,
+    jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
+    exclude_allergens: list[str] | None = None,
     limit: int = 20,
     offset: int = 0,
 ) -> dict[str, Any]:
@@ -166,6 +174,12 @@ def search_restaurants(
             max_price_band=max_price_band,
             is_open=is_open,
             max_eta_minutes=max_eta_minutes,
+            diet=diet,
+            jain_only=jain_only,
+            vegan_only=vegan_only,
+            no_onion_garlic=no_onion_garlic,
+            exclude_allergens=exclude_allergens,
+            safe_only=True,
             limit=limit,
             offset=offset,
         )
@@ -176,9 +190,9 @@ def search_restaurants(
     name="get_menu",
     description=(
         "Retrieve a restaurant's menu using its restaurant_id (e.g., 'R001'). "
-        "Automatically enforces the authenticated user's dietary and allergen "
-        "restrictions when safe_only is true, including hiding dishes with missing "
-        "allergen metadata for allergic users."
+        "Automatically enforces the authenticated user's dietary, Vegan, Jain, "
+        "no-onion-garlic, and allergen restrictions when safe_only is true, "
+        "including hiding dishes with missing or contradictory metadata."
     ),
 )
 def get_menu(
@@ -186,6 +200,8 @@ def get_menu(
     query: str | None = None,
     veg_type: str | None = None,
     jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
     exclude_allergens: list[str] | None = None,
     max_price: float | None = None,
     max_prep_minutes: int | None = None,
@@ -202,6 +218,8 @@ def get_menu(
             query=query,
             veg_type=veg_type,
             jain_only=jain_only,
+            vegan_only=vegan_only,
+            no_onion_garlic=no_onion_garlic,
             exclude_allergens=exclude_allergens,
             max_price=max_price,
             max_prep_minutes=max_prep_minutes,
