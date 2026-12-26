@@ -115,7 +115,7 @@ def _ensure_user_auth_columns(target_engine: Engine) -> None:
 
 def init_db(target_engine: Engine | None = None) -> None:
     """Create all registered database tables and apply non-destructive column additions."""
-    # Import models package so all tables (including email_otps) register on Base.metadata.
+    # Import models package so all active ORM tables register on Base.metadata.
     import app.models  # noqa: F401
 
     active_engine = target_engine or engine

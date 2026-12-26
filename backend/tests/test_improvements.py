@@ -160,16 +160,10 @@ def _place_real_order(
 
 
 def test_auth_timing_headers_and_argon2_compatibility(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     from app.services import auth as auth_service
 
-    captured: list[str] = []
-    monkeypatch.setattr(
-        auth_service,
-        "send_otp_email",
-        lambda *, to_email, otp_code, purpose="email_verify": captured.append(otp_code),
-    )
     auth_service.clear_rate_limits()
 
     # New hashes use OWASP interactive baseline (m=19456, t=2, p=1)
@@ -184,7 +178,7 @@ def test_auth_timing_headers_and_argon2_compatibility(
     assert "m=65536,t=3,p=4" in legacy_hash
     assert verify_password("LegacyPass123!", legacy_hash)
 
-    # Signup -> Verify OTP -> Login all return X-Process-Time-Ms timing headers
+    # Direct Signup -> Login both return X-Process-Time-Ms timing headers
     r_su = client.post(
         "/api/auth/signup",
         json={
@@ -193,15 +187,9 @@ def test_auth_timing_headers_and_argon2_compatibility(
             "confirm_password": "StrongPass123!",
         },
     )
-    assert r_su.status_code == 202, r_su.text
+    assert r_su.status_code == 201, r_su.text
+    assert r_su.json()["token"]
     assert float(r_su.headers["x-process-time-ms"]) >= 0
-
-    r_ver = client.post(
-        "/api/auth/verify-email",
-        json={"email": "speed_tester_impr@example.com", "otp": captured[-1]},
-    )
-    assert r_ver.status_code == 200, r_ver.text
-    assert float(r_ver.headers["x-process-time-ms"]) >= 0
 
     r_li = client.post(
         "/api/auth/login",

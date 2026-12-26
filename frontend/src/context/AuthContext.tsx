@@ -8,7 +8,7 @@ import {
   setStoredRefreshToken,
   setStoredToken,
 } from '../services/api'
-import type { SignupResponse, TokenResponse, UserProfile } from '../types/api'
+import type { TokenResponse, UserProfile } from '../types/api'
 
 interface AuthContextValue {
   user: UserProfile | null
@@ -17,8 +17,7 @@ interface AuthContextValue {
   sessionNotice: string | null
   clearSessionNotice: () => void
   login: (email: string, password: string) => Promise<UserProfile>
-  signup: (email: string, password: string, confirmPassword: string) => Promise<SignupResponse>
-  verifyEmail: (email: string, otp: string) => Promise<UserProfile>
+  signup: (email: string, password: string, confirmPassword: string) => Promise<UserProfile>
   applySession: (res: TokenResponse) => void
   logout: () => Promise<void>
   refreshProfile: () => Promise<void>
@@ -103,16 +102,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   )
 
   const signup = useCallback(
-    async (email: string, password: string, confirmPassword: string): Promise<SignupResponse> => {
-      // Does NOT authenticate yet — user must verify the 6-digit email OTP first!
-      return api.signup({ email, password, confirm_password: confirmPassword })
-    },
-    [],
-  )
-
-  const verifyEmail = useCallback(
-    async (email: string, otp: string): Promise<UserProfile> => {
-      const res = await api.verifyEmail(email, otp)
+    async (email: string, password: string, confirmPassword: string): Promise<UserProfile> => {
+      const res = await api.signup({ email, password, confirm_password: confirmPassword })
       applySession(res)
       return res.user
     },
@@ -142,7 +133,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearSessionNotice: () => setSessionNotice(null),
         login,
         signup,
-        verifyEmail,
         applySession,
         logout,
         refreshProfile,

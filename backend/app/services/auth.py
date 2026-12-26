@@ -1,7 +1,7 @@
 """
-Authentication, password hashing (Argon2id), email OTP verification,
-JWT access + refresh token issuance/verification, token revocation (logout),
-and user profile/onboarding service helpers.
+Authentication, password hashing (Argon2id), JWT access + refresh token
+issuance/verification, token revocation (logout), rate limiting, public demo
+account seeding, and user profile/onboarding service helpers.
 
 The `get_user_from_bearer_token()` helper is reused directly by the remote
 MCP server (`/mcp`) and Live Voice WebSocket (`/api/voice/ws`).
@@ -9,8 +9,6 @@ MCP server (`/mcp`) and Live Voice WebSocket (`/api/voice/ws`).
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
 import secrets
 import threading
@@ -32,20 +30,21 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import Cart, EmailOTP, User
+from app.models import Cart, User
 from app.schemas.auth import (
     EvalTokenRequest,
     SignupRequest,
     UserProfileUpdateRequest,
     validate_coordinates,
 )
-from app.services.email import (
-    EmailDeliveryError,
-    EmailNotConfiguredError,
-    send_otp_email,
-)
 
 logger = logging.getLogger("twiggy_genie.auth")
+
+# Dedicated public demo user for competition judges (normal user role, no admin privileges).
+# Clearly labeled as public credentials on /project-walkthrough and /login.
+DEMO_USER_ID = "USR-DEMO-JUDGE01"
+DEMO_USER_EMAIL = "demo@twiggygenie.app"
+DEMO_USER_PASSWORD = "TwiggyDemo@2026"
 
 # OWASP-recommended interactive Argon2id baseline (19 MiB, t=2, p=1):
 # - Avoids thread/memory contention on single-vCPU hosting (e.g., Render Free Tier).
@@ -64,26 +63,9 @@ bearer_scheme = HTTPBearer(auto_error=False)
 _revoked_jtis_lock = threading.Lock()
 _revoked_jtis: dict[str, int] = {}
 
-# Thread-safe in-memory sliding-window rate limiter for OTP endpoints.
+# Thread-safe in-memory sliding-window rate limiter for auth endpoints.
 _rate_limit_lock = threading.Lock()
 _rate_buckets: dict[str, deque[float]] = {}
-
-GENERIC_SIGNUP_MESSAGE = (
-    "If this email can be registered, we have sent a 6-digit verification code. "
-    "Please check your inbox."
-)
-GENERIC_RESEND_MESSAGE = (
-    "If an unverified account exists for this email, a fresh verification code has been sent."
-)
-GENERIC_FORGOT_MESSAGE = (
-    "If an active account exists for this email, a 6-digit password reset code has been sent."
-)
-
-
-def _ensure_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
 
 
 def _get_jwt_secret() -> str:
@@ -96,25 +78,13 @@ def _get_jwt_secret() -> str:
     return secret
 
 
-def _hash_otp(*, user_id: str, email: str, purpose: str, otp_code: str) -> str:
-    """Compute a keyed HMAC-SHA256 digest of a 6-digit OTP (never stores plaintext)."""
-    secret = _get_jwt_secret().encode("utf-8")
-    message = f"{user_id}:{purpose}:{email.strip().lower()}:{otp_code.strip()}".encode("utf-8")
-    return hmac.new(secret, message, hashlib.sha256).hexdigest()
-
-
-def _generate_otp() -> str:
-    """Cryptographically secure 6-digit numeric OTP."""
-    return f"{secrets.randbelow(1_000_000):06d}"
-
-
 def _derive_default_name(email: str) -> str:
     local = email.split("@", 1)[0].replace(".", " ").replace("_", " ").replace("-", " ").strip()
     cleaned = " ".join(part.capitalize() for part in local.split() if part)
     return cleaned[:120] if len(cleaned) >= 2 else "Twiggy User"
 
 
-def _check_rate_limit(bucket_key: str, *, max_calls: int, window_seconds: int) -> None:
+def check_auth_rate_limit(bucket_key: str, *, max_calls: int, window_seconds: int) -> None:
     now = time.monotonic()
     cutoff = now - window_seconds
     with _rate_limit_lock:
@@ -124,13 +94,13 @@ def _check_rate_limit(bucket_key: str, *, max_calls: int, window_seconds: int) -
         if len(q) >= max_calls:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many requests. Please wait a few minutes and try again.",
+                detail="Too many authentication attempts. Please wait a few minutes and try again.",
             )
         q.append(now)
 
 
 def clear_rate_limits() -> None:
-    """Clear in-memory OTP rate limit buckets (used by test teardown)."""
+    """Clear in-memory auth rate limit buckets (used by test teardown)."""
     with _rate_limit_lock:
         _rate_buckets.clear()
 
@@ -269,11 +239,11 @@ def decode_refresh_token(token: str) -> dict[str, Any]:
 
 
 def get_user_from_bearer_token(token: str, db: Session) -> User:
-    """Validate a raw Bearer token and return the active, verified owning `User`."""
+    """Validate a raw Bearer token and return the active owning `User`."""
     payload = decode_access_token(token)
     user_id = str(payload["sub"])
     user = db.get(User, user_id)
-    if user is None or not user.is_active or not getattr(user, "email_verified", True):
+    if user is None or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authenticated user account not found or inactive.",
@@ -299,195 +269,24 @@ def get_user_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == email.strip().lower()))
 
 
-def _invalidate_previous_otps(db: Session, email: str, purpose: str, now: datetime) -> None:
-    prev = db.scalars(
-        select(EmailOTP).where(
-            EmailOTP.email == email,
-            EmailOTP.purpose == purpose,
-            EmailOTP.consumed_at.is_(None),
-        )
-    ).all()
-    for row in prev:
-        row.consumed_at = now
-
-
-def _enforce_resend_cooldown(db: Session, email: str, purpose: str, now: datetime) -> None:
-    latest = db.scalar(
-        select(EmailOTP)
-        .where(EmailOTP.email == email, EmailOTP.purpose == purpose)
-        .order_by(EmailOTP.created_at.desc(), EmailOTP.id.desc())
-        .limit(1)
-    )
-    if latest is None:
-        return
-    elapsed = (now - _ensure_utc(latest.created_at)).total_seconds()
-    cooldown = int(settings.otp_resend_cooldown_seconds)
-    if elapsed < cooldown:
-        remaining = max(1, int(round(cooldown - elapsed)))
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Please wait {remaining} seconds before requesting a new code.",
-        )
-
-
-def _issue_and_send_otp(
-    db: Session,
-    *,
-    user: User,
-    purpose: str,
-    check_cooldown: bool = True,
-) -> None:
-    """
-    Generate a 6-digit OTP, invalidate prior OTPs, persist HMAC hash, and send email.
-    Never logs or returns the plaintext OTP.
-    """
-    now = datetime.now(timezone.utc)
-    if check_cooldown:
-        _enforce_resend_cooldown(db, user.email, purpose, now)
-
-    _invalidate_previous_otps(db, user.email, purpose, now)
-
-    otp_code = _generate_otp()
-    otp_row = EmailOTP(
-        user_id=user.id,
-        email=user.email,
-        purpose=purpose,
-        otp_hash=_hash_otp(user_id=user.id, email=user.email, purpose=purpose, otp_code=otp_code),
-        attempts=0,
-        max_attempts=int(settings.otp_max_attempts),
-        expires_at=now + timedelta(minutes=int(settings.otp_expire_minutes)),
-        consumed_at=None,
-        created_at=now,
-    )
-    db.add(otp_row)
-    db.flush()
-
-    try:
-        send_otp_email(to_email=user.email, otp_code=otp_code, purpose=purpose)
-    except EmailNotConfiguredError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
-        ) from exc
-    except EmailDeliveryError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
-        ) from exc
-
-    db.commit()
-
-
-def _verify_otp_record(
-    db: Session,
-    *,
-    email: str,
-    otp_code: str,
-    purpose: str,
-    client_ip: str = "local",
-) -> User:
-    """Strictly verify an active OTP record (expiry, single-use, attempt limits, HMAC digest)."""
-    clean_email = email.strip().lower()
-    _check_rate_limit(f"otp_verify:{clean_email}", max_calls=15, window_seconds=900)
-    _check_rate_limit(f"otp_verify_ip:{client_ip}", max_calls=40, window_seconds=900)
-
-    user = get_user_by_email(db, clean_email)
-    invalid_exc = HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail="Invalid or expired verification code.",
-    )
-    if user is None:
-        raise invalid_exc
-
-    otp_row = db.scalar(
-        select(EmailOTP)
-        .where(
-            EmailOTP.user_id == user.id,
-            EmailOTP.email == clean_email,
-            EmailOTP.purpose == purpose,
-            EmailOTP.consumed_at.is_(None),
-        )
-        .order_by(EmailOTP.created_at.desc(), EmailOTP.id.desc())
-        .limit(1)
-    )
-    if otp_row is None:
-        raise invalid_exc
-
-    now = datetime.now(timezone.utc)
-    if now > _ensure_utc(otp_row.expires_at):
-        otp_row.consumed_at = now
-        db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Verification code has expired. Please request a new code.",
-        )
-
-    if otp_row.attempts >= otp_row.max_attempts:
-        otp_row.consumed_at = now
-        db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Maximum verification attempts exceeded. Please request a new code.",
-        )
-
-    expected_hash = _hash_otp(
-        user_id=user.id, email=clean_email, purpose=purpose, otp_code=otp_code
-    )
-    if not hmac.compare_digest(otp_row.otp_hash, expected_hash):
-        otp_row.attempts += 1
-        remaining = max(0, otp_row.max_attempts - otp_row.attempts)
-        if otp_row.attempts >= otp_row.max_attempts:
-            otp_row.consumed_at = now
-        db.commit()
-        if remaining == 0:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Maximum verification attempts exceeded. Please request a new code.",
-            )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Incorrect verification code. {remaining} attempt(s) remaining.",
-        )
-
-    # Mark single-use OTP consumed immediately!
-    otp_row.consumed_at = now
-    return user
-
-
-def register_pending_user(
+def create_user(
     db: Session,
     data: SignupRequest,
     *,
     client_ip: str = "local",
-) -> str:
-    """
-    Create or refresh an UNVERIFIED pending registration and send a 6-digit OTP email.
+) -> User:
+    """Create a new active user account immediately with an empty isolated cart."""
+    check_auth_rate_limit(f"signup_ip:{client_ip}", max_calls=30, window_seconds=900)
 
-    Security:
-    - Does NOT reveal whether an email is already registered (returns generic message).
-    - Uses IntegrityError guard against concurrent duplicate signups.
-    - Leaves existing verified users completely untouched.
-    """
     clean_email = data.email.strip().lower()
-    _check_rate_limit(f"otp_gen:{clean_email}", max_calls=8, window_seconds=900)
-    _check_rate_limit(f"otp_gen_ip:{client_ip}", max_calls=30, window_seconds=900)
-
     t0 = time.perf_counter()
-    existing = get_user_by_email(db, clean_email)
-
-    if existing is not None:
-        if getattr(existing, "email_verified", True):
-            # Do NOT leak account existence; return generic response!
-            logger.info("auth.signup duplicate_verified_masked total_ms=%.1f", (time.perf_counter() - t0) * 1000.0)
-            return GENERIC_SIGNUP_MESSAGE
-        # Existing pending unverified registration: safely update password and resend OTP (cooldown enforced).
-        existing.password_hash = hash_password(data.password)
-        existing.updated_at = datetime.now(timezone.utc)
-        _issue_and_send_otp(db, user=existing, purpose="email_verify", check_cooldown=True)
-        logger.info("auth.signup pending_refreshed total_ms=%.1f", (time.perf_counter() - t0) * 1000.0)
-        return GENERIC_SIGNUP_MESSAGE
+    existing_id = db.scalar(select(User.id).where(User.email == clean_email))
+    t_lookup = (time.perf_counter() - t0) * 1000.0
+    if existing_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
 
     t_h0 = time.perf_counter()
     pw_hash = hash_password(data.password)
@@ -513,137 +312,78 @@ def register_pending_user(
         default_budget=data.default_budget,
         food_preferences=prefs,
         is_eval_user=False,
-        is_active=False,  # Inactive until OTP verification succeeds!
-        email_verified=False,
-        email_verified_at=None,
+        is_active=True,
+        email_verified=True,
+        email_verified_at=now,
         onboarding_completed=False,
         created_at=now,
         updated_at=now,
     )
+    t_db0 = time.perf_counter()
     try:
         db.add(user)
         db.add(Cart(user_id=user_id, created_at=now, updated_at=now))
-        db.flush()
-    except IntegrityError:
+        db.commit()
+    except IntegrityError as exc:
         db.rollback()
-        return GENERIC_SIGNUP_MESSAGE
-
-    _issue_and_send_otp(db, user=user, purpose="email_verify", check_cooldown=False)
-    logger.info(
-        "auth.signup pending_created hash_ms=%.1f total_ms=%.1f",
-        t_hash,
-        (time.perf_counter() - t0) * 1000.0,
-    )
-    return GENERIC_SIGNUP_MESSAGE
-
-
-def verify_email_and_activate(
-    db: Session,
-    *,
-    email: str,
-    otp_code: str,
-    client_ip: str = "local",
-) -> User:
-    """Verify email OTP and activate the user account atomically."""
-    user = _verify_otp_record(
-        db, email=email, otp_code=otp_code, purpose="email_verify", client_ip=client_ip
-    )
-    now = datetime.now(timezone.utc)
-    user.email_verified = True
-    user.email_verified_at = now
-    user.is_active = True
-    user.updated_at = now
-
-    # Ensure isolated empty cart exists.
-    existing_cart = db.scalar(select(Cart.id).where(Cart.user_id == user.id))
-    if existing_cart is None:
-        db.add(Cart(user_id=user.id, created_at=now, updated_at=now))
-
-    db.commit()
-    db.refresh(user)
-    logger.info("auth.verify_email activated")
-    return user
-
-
-def resend_verification_otp(
-    db: Session,
-    *,
-    email: str,
-    client_ip: str = "local",
-) -> str:
-    """Resend email verification OTP for an unverified account (cooldown + non-enumerating)."""
-    clean_email = email.strip().lower()
-    _check_rate_limit(f"otp_gen:{clean_email}", max_calls=8, window_seconds=900)
-    _check_rate_limit(f"otp_gen_ip:{client_ip}", max_calls=30, window_seconds=900)
-
-    user = get_user_by_email(db, clean_email)
-    if user is None or getattr(user, "email_verified", True):
-        return GENERIC_RESEND_MESSAGE
-
-    _issue_and_send_otp(db, user=user, purpose="email_verify", check_cooldown=True)
-    return GENERIC_RESEND_MESSAGE
-
-
-def initiate_password_reset(
-    db: Session,
-    *,
-    email: str,
-    client_ip: str = "local",
-) -> str:
-    """Send a password-reset OTP for an active account (non-enumerating)."""
-    clean_email = email.strip().lower()
-    _check_rate_limit(f"otp_gen:{clean_email}", max_calls=8, window_seconds=900)
-    _check_rate_limit(f"otp_gen_ip:{client_ip}", max_calls=30, window_seconds=900)
-
-    user = get_user_by_email(db, clean_email)
-    if user is None or not user.is_active or user.is_eval_user:
-        return GENERIC_FORGOT_MESSAGE
-
-    _issue_and_send_otp(db, user=user, purpose="password_reset", check_cooldown=True)
-    return GENERIC_FORGOT_MESSAGE
-
-
-def reset_password_with_otp(
-    db: Session,
-    *,
-    email: str,
-    otp_code: str,
-    new_password: str,
-    client_ip: str = "local",
-) -> None:
-    """Verify reset OTP and update the user's Argon2id password hash."""
-    user = _verify_otp_record(
-        db, email=email, otp_code=otp_code, purpose="password_reset", client_ip=client_ip
-    )
-    user.password_hash = hash_password(new_password)
-    user.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    logger.info("auth.password_reset completed")
-
-
-def create_user(db: Session, data: SignupRequest) -> User:
-    """Legacy internal helper preserved for direct test setups that need an active user."""
-    clean_email = data.email.strip().lower()
-    if get_user_by_email(db, clean_email) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
-        )
+        ) from exc
+    t_db = (time.perf_counter() - t_db0) * 1000.0
+
+    logger.info(
+        "auth.signup timings lookup_ms=%.1f hash_ms=%.1f db_write_ms=%.1f total_ms=%.1f",
+        t_lookup,
+        t_hash,
+        t_db,
+        (time.perf_counter() - t0) * 1000.0,
+    )
+    return user
+
+
+def ensure_demo_user(db: Session) -> bool:
+    """Idempotently create the single dedicated public judge demo account.
+
+    Returns True if created, False if it already existed (never overwrites or
+    resets existing demo user preferences, cart, orders, or other users' data).
+    """
+    existing = get_user_by_email(db, DEMO_USER_EMAIL) or db.get(User, DEMO_USER_ID)
+    if existing is not None:
+        # Ensure the demo user always has a cart row without resetting preferences/orders.
+        has_cart = db.scalar(select(Cart.id).where(Cart.user_id == existing.id))
+        if has_cart is None:
+            now = datetime.now(timezone.utc)
+            db.add(Cart(user_id=existing.id, created_at=now, updated_at=now))
+            db.commit()
+        return False
+
     now = datetime.now(timezone.utc)
-    user_id = f"USR-{uuid.uuid4().hex[:12].upper()}"
-    user = User(
-        id=user_id,
-        name=data.name or _derive_default_name(clean_email),
-        email=clean_email,
-        password_hash=hash_password(data.password),
-        city=data.city or "Bengaluru",
-        delivery_address=data.delivery_address,
-        lat=data.lat,
-        lng=data.lng,
-        diet=data.diet or "veg",
-        allergens=list(data.allergens or []),
-        default_budget=data.default_budget,
-        food_preferences=dict(data.food_preferences or {}),
+    demo_user = User(
+        id=DEMO_USER_ID,
+        name="Judge Demo",
+        email=DEMO_USER_EMAIL,
+        password_hash=hash_password(DEMO_USER_PASSWORD),
+        city="Bengaluru",
+        delivery_address="Indiranagar 100 Feet Road, Bengaluru, Karnataka - 560038",
+        lat=None,
+        lng=None,
+        diet="veg",
+        allergens=["peanut"],
+        default_budget=500.0,
+        food_preferences={
+            "preferred_cuisines": ["South Indian", "Street Food"],
+            "favorite_dishes": ["Masala Dosa", "Idli Sambar"],
+            "delivery_address_details": {
+                "door_no": "Demo Suite 1",
+                "address_line_1": "Indiranagar 100 Feet Road",
+                "address_line_2": "Indiranagar",
+                "landmark": "Near Metro Station",
+                "city": "Bengaluru",
+                "state": "Karnataka",
+                "pin_code": "560038",
+            },
+        },
         is_eval_user=False,
         is_active=True,
         email_verified=True,
@@ -652,14 +392,27 @@ def create_user(db: Session, data: SignupRequest) -> User:
         created_at=now,
         updated_at=now,
     )
-    db.add(user)
-    db.add(Cart(user_id=user_id, created_at=now, updated_at=now))
-    db.commit()
-    return user
+    try:
+        db.add(demo_user)
+        db.add(Cart(user_id=DEMO_USER_ID, created_at=now, updated_at=now))
+        db.commit()
+        logger.info("auth.demo_user created id=%s", DEMO_USER_ID)
+        return True
+    except IntegrityError:
+        db.rollback()
+        return False
 
 
-def authenticate_user(db: Session, email: str, password: str) -> User:
-    """Verify credentials; block unverified accounts cleanly after password match."""
+def authenticate_user(
+    db: Session,
+    email: str,
+    password: str,
+    *,
+    client_ip: str = "local",
+) -> User:
+    """Verify email/password credentials without leaking which field failed."""
+    check_auth_rate_limit(f"login_ip:{client_ip}", max_calls=60, window_seconds=900)
+
     t0 = time.perf_counter()
     user = get_user_by_email(db, email)
     t_lookup = (time.perf_counter() - t0) * 1000.0
@@ -676,29 +429,12 @@ def authenticate_user(db: Session, email: str, password: str) -> User:
     pw_ok = verify_password(password, user.password_hash)
     t_verify = (time.perf_counter() - t_v0) * 1000.0
     logger.info(
-        "auth.login timings ok=%s verified=%s lookup_ms=%.1f verify_ms=%.1f",
+        "auth.login timings ok=%s lookup_ms=%.1f verify_ms=%.1f",
         pw_ok,
-        bool(getattr(user, "email_verified", True)),
         t_lookup,
         t_verify,
     )
-    if not pw_ok:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    if not getattr(user, "email_verified", True):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "EMAIL_NOT_VERIFIED",
-                "message": "Please verify your email address with the 6-digit code before logging in.",
-            },
-        )
-
-    if not user.is_active:
+    if not pw_ok or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -709,7 +445,7 @@ def authenticate_user(db: Session, email: str, password: str) -> User:
 
 
 def create_eval_user(db: Session, data: EvalTokenRequest) -> User:
-    """Create a fresh, isolated verified evaluation user for `POST /api/eval/token`."""
+    """Create a fresh, isolated evaluation user for `POST /api/eval/token`."""
     unique_suffix = uuid.uuid4().hex[:12]
     eval_email = f"eval-{unique_suffix}@twiggy-genie.local"
     display_name = data.name.strip() if data.name else f"Eval User ({unique_suffix[:6]})"
@@ -790,7 +526,7 @@ def update_user_profile(
                 )
             setattr(user, field_name, value)
 
-    # Merge food_preferences safely and keep Vegan flag synchronized cleanly!
+    # Merge food_preferences safely and keep Vegan flag synchronized cleanly.
     prefs = dict(user.food_preferences or {})
     prefs_changed = False
     if "food_preferences" in fields_set:

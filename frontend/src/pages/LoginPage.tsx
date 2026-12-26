@@ -1,43 +1,60 @@
-import { useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { AlertCircle, Loader2, LogIn, MailCheck } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { AlertCircle, Loader2, LogIn, Sparkles } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-import { ApiError } from '../services/api'
+
+// Public competition judge demo credentials (normal user role, no admin privileges).
+export const PUBLIC_DEMO_EMAIL = 'demo@twiggygenie.app'
+export const PUBLIC_DEMO_PASSWORD = 'TwiggyDemo@2026'
 
 export function LoginPage() {
   const { login, sessionNotice, clearSessionNotice } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const locState = (location.state as { from?: string; resetSuccess?: boolean } | null) || null
+  const [searchParams] = useSearchParams()
+  const locState = (location.state as { from?: string } | null) || null
   const redirectTo = locState?.from || '/home'
+  const isDemoPrefill = searchParams.get('demo') === '1'
 
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+  const [email, setEmail] = useState(isDemoPrefill ? PUBLIC_DEMO_EMAIL : '')
+  const [password, setPassword] = useState(isDemoPrefill ? PUBLIC_DEMO_PASSWORD : '')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [needsVerify, setNeedsVerify] = useState(false)
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  useEffect(() => {
+    if (isDemoPrefill) {
+      setEmail(PUBLIC_DEMO_EMAIL)
+      setPassword(PUBLIC_DEMO_PASSWORD)
+    }
+  }, [isDemoPrefill])
+
+  const submitCredentials = async (targetEmail: string, targetPassword: string) => {
     setSubmitting(true)
     setError(null)
-    setNeedsVerify(false)
     clearSessionNotice()
     try {
-      const loggedInUser = await login(email.trim().toLowerCase(), password)
+      const loggedInUser = await login(targetEmail.trim().toLowerCase(), targetPassword)
       if (loggedInUser.onboarding_completed === false) {
         navigate('/onboarding', { replace: true })
       } else {
         navigate(redirectTo, { replace: true })
       }
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
-        setNeedsVerify(true)
-      }
       setError(err instanceof Error ? err.message : 'Login failed.')
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await submitCredentials(email, password)
+  }
+
+  const handleDemoLogin = async () => {
+    setEmail(PUBLIC_DEMO_EMAIL)
+    setPassword(PUBLIC_DEMO_PASSWORD)
+    await submitCredentials(PUBLIC_DEMO_EMAIL, PUBLIC_DEMO_PASSWORD)
   }
 
   return (
@@ -52,9 +69,14 @@ export function LoginPage() {
           </p>
         </div>
 
-        {locState?.resetSuccess && (
-          <div className="mt-4 rounded-xl bg-emerald-50 p-3 text-xs font-medium text-emerald-800 ring-1 ring-emerald-200">
-            Your password has been updated. Please log in with your new password.
+        {isDemoPrefill && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#FFF1F3] p-3 text-xs text-[#C8102E] ring-1 ring-[#F2CBD2] dark:bg-[#2C171C] dark:text-[#FF9AAB] dark:ring-[#4F252E]">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              <strong>Public Judge Demo credentials prefilled.</strong> Click{' '}
+              <strong>Log in</strong> below to explore Twiggy Genie with a normal isolated demo
+              account.
+            </span>
           </div>
         )}
 
@@ -66,19 +88,9 @@ export function LoginPage() {
         )}
 
         {error && (
-          <div className="mt-4 space-y-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200">
-            <div className="flex items-start gap-2">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-            {needsVerify && email.trim() && (
-              <Link
-                to={`/verify-email?email=${encodeURIComponent(email.trim().toLowerCase())}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#C8102E] px-3 py-1.5 font-semibold text-white hover:bg-[#A30D26]"
-              >
-                <MailCheck className="h-3.5 w-3.5" /> Verify Email / Resend Code
-              </Link>
-            )}
+          <div className="mt-4 flex items-start gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
           </div>
         )}
 
@@ -103,20 +115,12 @@ export function LoginPage() {
           </div>
 
           <div>
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="login-password"
-                className="block text-xs font-semibold text-[#24171B] dark:text-[#F0F0F3]"
-              >
-                Password
-              </label>
-              <Link
-                to="/forgot-password"
-                className="text-xs font-semibold text-[#C8102E] hover:underline dark:text-[#F0F0F3]"
-              >
-                Forgot password?
-              </Link>
-            </div>
+            <label
+              htmlFor="login-password"
+              className="block text-xs font-semibold text-[#24171B] dark:text-[#F0F0F3]"
+            >
+              Password
+            </label>
             <input
               id="login-password"
               type="password"
@@ -139,7 +143,18 @@ export function LoginPage() {
           </button>
         </form>
 
-        <p className="mt-6 text-center text-xs text-[#5A464C] dark:text-[#C4C4CC]">
+        <div className="mt-4 border-t border-[var(--tg-border)] pt-4">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void handleDemoLogin()}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#F2CBD2] bg-[#FFF1F3] py-2.5 text-xs font-bold text-[#C8102E] transition hover:bg-[#FFE3E7] disabled:opacity-50 dark:border-[#4F252E] dark:bg-[#2C171C] dark:text-[#FF9AAB] dark:hover:bg-[#381C22]"
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Try Public Demo Account
+          </button>
+        </div>
+
+        <p className="mt-5 text-center text-xs text-[#5A464C] dark:text-[#C4C4CC]">
           New to Twiggy Genie?{' '}
           <Link to="/signup" className="font-bold text-[#C8102E] hover:underline dark:text-[#F0F0F3]">
             Create an account

@@ -60,7 +60,6 @@ export interface UserProfile {
     [key: string]: unknown
   }
   is_eval_user: boolean
-  email_verified?: boolean
   onboarding_completed?: boolean
   created_at: string
   updated_at: string
@@ -72,23 +71,6 @@ export interface TokenResponse {
   token_type: string
   expires_in: number
   user: UserProfile
-}
-
-export interface SignupResponse {
-  message: string
-  email: string
-  requires_verification: boolean
-  expires_in_seconds: number
-  resend_cooldown_seconds: number
-}
-
-export interface MessageResponse {
-  message: string
-}
-
-export interface EmailProviderStatus {
-  configured: boolean
-  provider: string | null
 }
 
 export interface ETABreakdown {

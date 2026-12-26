@@ -232,7 +232,7 @@ export function LandingPage() {
               Ready to order with Twiggy Genie?
             </h2>
             <p className="mt-1.5 text-sm text-[#5A464C] dark:text-[#C4C4CC]">
-              Sign up in seconds with email OTP verification, or explore how the system works.
+              Sign up in seconds with just your email and password, or explore how the system works.
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap justify-center gap-3">

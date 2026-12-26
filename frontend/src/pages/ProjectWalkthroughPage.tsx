@@ -1,20 +1,26 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   AudioLines,
   BotMessageSquare,
+  Check,
   CheckCircle2,
   Cloud,
+  Copy,
   Database,
   ExternalLink,
   Layers,
   Lock,
+  LogIn,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   TestTube2,
+  UserCheck,
   Wrench,
 } from 'lucide-react'
+import { PUBLIC_DEMO_EMAIL, PUBLIC_DEMO_PASSWORD } from './LoginPage'
 
 const MCP_TOOLS = [
   {
@@ -61,7 +67,6 @@ const MCP_TOOLS = [
 
 const DB_TABLES = [
   'users',
-  'email_otps',
   'restaurants',
   'dishes',
   'carts',
@@ -89,10 +94,24 @@ const TECH_STACK = [
   { layer: 'Database', items: 'PostgreSQL on Neon (psycopg3) • SQLite local fallback' },
   { layer: 'AI & Agent', items: 'LangGraph StateGraph, Gemini 3.5 Flash Lite (Google AI Studio)' },
   { layer: 'Protocol', items: 'Official Python MCP SDK (mcp==1.30.0) • Streamable HTTP /mcp' },
-  { layer: 'Auth & Email', items: 'Argon2id, HS256 JWT access/refresh, Gmail SMTP STARTTLS / Resend' },
+  { layer: 'Auth & Security', items: 'Argon2id, HS256 JWT access/refresh tokens, per-user isolation, rate limiting' },
 ] as const
 
 export function ProjectWalkthroughPage() {
+  const [copiedField, setCopiedField] = useState<'email' | 'password' | null>(null)
+
+  const handleCopy = async (field: 'email' | 'password', value: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedField(field)
+      window.setTimeout(() => {
+        setCopiedField((prev) => (prev === field ? null : prev))
+      }, 2000)
+    } catch {
+      setCopiedField(null)
+    }
+  }
+
   return (
     <div className="bg-white text-[#24171B] dark:bg-[#111113] dark:text-[#F4F4F5]">
       {/* CRIMSON HEADER */}
@@ -134,6 +153,87 @@ export function ProjectWalkthroughPage() {
       </section>
 
       <div className="mx-auto max-w-6xl space-y-14 px-4 py-14 sm:px-6 lg:px-8">
+        {/* TRY TWIGGY GENIE — PUBLIC JUDGE DEMO ACCOUNT */}
+        <section
+          id="try-twiggy-genie"
+          className="rounded-3xl border border-[#F2CBD2] bg-[#FFF1F3] p-6 shadow-sm sm:p-8 dark:border-[#4F252E] dark:bg-[#22161A]"
+        >
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="max-w-xl">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#C8102E] ring-1 ring-[#F2CBD2] dark:bg-[#2C171C] dark:text-[#FF9AAB] dark:ring-[#4F252E]">
+                <UserCheck className="h-3.5 w-3.5" /> Public Demo Credentials
+              </span>
+              <h2 className="mt-3 font-display text-2xl font-extrabold text-[#24171B] sm:text-3xl dark:text-white">
+                Try Twiggy Genie
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-[#5A464C] dark:text-[#C4C4CC]">
+                Judges can explore restaurant discovery, menus, Genie chat, cart, and order tracking
+                immediately using the dedicated public demo account below. It uses a{' '}
+                <strong>normal user role with no administrator privileges</strong> and is isolated
+                from all other users’ profiles, carts, and orders.
+              </p>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <Link
+                  to="/login?demo=1"
+                  className="inline-flex items-center gap-2 rounded-2xl bg-[#C8102E] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#A30D26]"
+                >
+                  <LogIn className="h-4 w-4" /> Try Demo Account
+                </Link>
+                <Link
+                  to="/signup"
+                  className="inline-flex items-center gap-2 rounded-2xl border border-[#C8102E]/30 bg-white px-5 py-3 text-sm font-semibold text-[#C8102E] transition hover:bg-white/80 dark:border-[#4F252E] dark:bg-[#1A1A1E] dark:text-[#FF9AAB]"
+                >
+                  Create Your Own Account
+                </Link>
+              </div>
+            </div>
+
+            <div className="w-full max-w-md space-y-3 rounded-2xl border border-[#F2CBD2] bg-white p-5 shadow-sm dark:border-[#4F252E] dark:bg-[#1A1A1E]">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#5A464C] dark:text-[#A1A1AA]">
+                Judge Demo Account (Public • Read/Order Safely)
+              </p>
+              {[
+                { key: 'email' as const, label: 'Email', value: PUBLIC_DEMO_EMAIL },
+                { key: 'password' as const, label: 'Password', value: PUBLIC_DEMO_PASSWORD },
+              ].map((cred) => (
+                <div
+                  key={cred.key}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[#ECE6E8] bg-[#F5F5F5] px-3.5 py-2.5 dark:border-[#2D2D33] dark:bg-[#242429]"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-[#5A464C] dark:text-[#9696A0]">
+                      {cred.label}
+                    </p>
+                    <p className="truncate font-mono text-xs font-bold text-[#24171B] dark:text-white">
+                      {cred.value}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(cred.key, cred.value)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#D8CCD0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#24171B] transition hover:border-[#C8102E] hover:text-[#C8102E] dark:border-[#3A3A42] dark:bg-[#1A1A1E] dark:text-[#F4F4F5] dark:hover:border-[#FF9AAB] dark:hover:text-[#FF9AAB]"
+                    aria-label={`Copy demo ${cred.label.toLowerCase()}`}
+                  >
+                    {copiedField === cred.key ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" /> Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+              ))}
+              <p className="text-[11px] text-[#5A464C] dark:text-[#9696A0]">
+                Profile preset: Bengaluru • Vegetarian • Peanut allergen • ₹500 budget (editable in
+                Settings).
+              </p>
+            </div>
+          </div>
+        </section>
+
         {/* 1. PROBLEM & SOLUTION */}
         <section className="grid gap-6 md:grid-cols-2">
           <div className="rounded-3xl border border-[#ECE6E8] bg-[#F5F5F5] p-7 dark:border-[#2D2D33] dark:bg-[#1A1A1E]">
@@ -320,7 +420,7 @@ export function ProjectWalkthroughPage() {
 
           <div className="rounded-3xl border border-[#ECE6E8] bg-[#F5F5F5] p-6 lg:col-span-5 dark:border-[#2D2D33] dark:bg-[#1A1A1E]">
             <div className="flex items-center gap-2 font-display text-xl font-extrabold">
-              <Database className="h-5 w-5 text-[#C8102E]" /> 11 Database Tables
+              <Database className="h-5 w-5 text-[#C8102E]" /> 10 Database Tables
             </div>
             <p className="mt-2 text-xs text-[#5A464C] dark:text-[#C4C4CC]">
               Seeded idempotently from the competition dataset (120 restaurants, 3,000 dishes).
@@ -383,7 +483,7 @@ export function ProjectWalkthroughPage() {
 
           <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { value: '82 / 82', label: 'Backend pytest Passed', sub: 'Auth, OTP, MCP, Discovery, Voice WS' },
+              { value: '85 / 85', label: 'Backend pytest Passed', sub: 'Auth, Demo, MCP, Discovery, Voice WS' },
               { value: '40 / 40', label: 'Eval Intents Passed (100%)', sub: '13 unique texts, 27 repeated templates' },
               { value: '0', label: 'Guardrail Violations', sub: 'Diet, allergens & confirmation enforced' },
               { value: '996.4 ms', label: 'Avg Eval Latency', sub: 'P95: 2550.4 ms • 2.52 avg MCP tools' },

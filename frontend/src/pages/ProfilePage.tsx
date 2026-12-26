@@ -98,11 +98,6 @@ export function ProfilePage() {
             </h1>
             <p className="text-xs text-[#5A464C] dark:text-[#C4C4CC]">
               {user?.email}
-              {user?.email_verified !== false && (
-                <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                  Verified
-                </span>
-              )}
             </p>
           </div>
         </div>

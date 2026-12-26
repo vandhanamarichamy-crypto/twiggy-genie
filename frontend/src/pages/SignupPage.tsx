@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AlertCircle, AlertTriangle, Loader2, Mail, Lock, UserPlus } from 'lucide-react'
+import { AlertCircle, Loader2, Lock, Mail, UserPlus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-import { api } from '../services/api'
 
 export function SignupPage() {
   const { signup } = useAuth()
@@ -13,14 +12,6 @@ export function SignupPage() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null)
-
-  useEffect(() => {
-    api
-      .getEmailStatus()
-      .then((res) => setEmailConfigured(res.configured))
-      .catch(() => setEmailConfigured(null))
-  }, [])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -37,16 +28,8 @@ export function SignupPage() {
 
     setSubmitting(true)
     try {
-      const res = await signup(email.trim().toLowerCase(), password, confirmPassword)
-      navigate(`/verify-email?email=${encodeURIComponent(res.email)}`, {
-        replace: true,
-        state: {
-          email: res.email,
-          message: res.message,
-          cooldown: res.resend_cooldown_seconds,
-          expiresIn: res.expires_in_seconds,
-        },
-      })
+      const user = await signup(email.trim().toLowerCase(), password, confirmPassword)
+      navigate(user.onboarding_completed === false ? '/onboarding' : '/home', { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create account.')
     } finally {
@@ -62,19 +45,9 @@ export function SignupPage() {
             Create your account
           </h1>
           <p className="mt-1.5 text-sm text-[#5A464C] dark:text-[#C4C4CC]">
-            Verify your email in seconds — set your food preferences right after.
+            Start ordering in seconds — personalize your food preferences right after.
           </p>
         </div>
-
-        {emailConfigured === false && (
-          <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-amber-50 p-3.5 text-xs text-amber-900 ring-1 ring-amber-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              <strong>Email service not configured:</strong> Set <code>RESEND_API_KEY</code> and{' '}
-              <code>EMAIL_FROM</code> on the backend server to send real verification codes.
-            </span>
-          </div>
-        )}
 
         {error && (
           <div className="mt-5 flex items-start gap-2 rounded-2xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200">
@@ -158,7 +131,7 @@ export function SignupPage() {
             className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#C8102E] py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#A30D26] disabled:bg-[#C8102E]/50 dark:bg-[#C8102E] dark:hover:bg-[#A30D26]"
           >
             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-            {submitting ? 'Sending verification code...' : 'Create Account'}
+            {submitting ? 'Creating account...' : 'Create Account'}
           </button>
         </form>
 

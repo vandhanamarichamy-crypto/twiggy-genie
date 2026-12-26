@@ -10,7 +10,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
 from app.config import settings
-from app.database import get_db, init_db
+from app.database import SessionLocal, get_db, init_db
+from app.services.auth import ensure_demo_user
 from app.mcp.server import (
     authenticated_mcp_app,
     configure_mcp_db_resolver,
@@ -28,8 +29,10 @@ from app.routers import voice as voice_router
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Ensure DB tables exist and manage the official MCP Streamable HTTP session manager."""
+    """Ensure DB tables & public demo user exist, and manage MCP Streamable HTTP."""
     init_db()
+    with SessionLocal() as db:
+        ensure_demo_user(db)
     async with get_mcp_lifespan_context():
         yield
 

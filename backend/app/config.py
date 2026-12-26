@@ -90,18 +90,6 @@ class Settings:
     )
     eval_token_expire_minutes: int = int(os.getenv("EVAL_TOKEN_EXPIRE_MINUTES", "120"))
 
-    # Email OTP verification settings (Resend primary, optional SMTP fallback)
-    otp_expire_minutes: int = int(os.getenv("OTP_EXPIRE_MINUTES", "5"))
-    otp_resend_cooldown_seconds: int = int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60"))
-    otp_max_attempts: int = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))
-    resend_api_key: str = os.getenv("RESEND_API_KEY", "")
-    email_from: str = os.getenv("EMAIL_FROM", "")
-    smtp_host: str = os.getenv("SMTP_HOST", "")
-    smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
-    smtp_username: str = os.getenv("SMTP_USERNAME", "")
-    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
-    smtp_use_tls: bool = _parse_bool(os.getenv("SMTP_USE_TLS"), default=True)
-
     # Commerce rules
     delivery_fee_inr: float = float(os.getenv("DELIVERY_FEE_INR", "40"))
     free_delivery_threshold_inr: float = float(

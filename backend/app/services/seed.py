@@ -162,6 +162,11 @@ def run_seed(
     init_db(active_engine)
 
     with active_session_factory() as db:
+        # Always guarantee the single public judge demo account exists idempotently.
+        from app.services.auth import ensure_demo_user
+
+        ensure_demo_user(db)
+
         if if_empty:
             r_count = int(db.scalar(select(func.count(Restaurant.id))) or 0)
             d_count = int(db.scalar(select(func.count(Dish.id))) or 0)

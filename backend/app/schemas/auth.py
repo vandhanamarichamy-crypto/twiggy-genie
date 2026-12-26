@@ -1,6 +1,6 @@
 """
 Pydantic schemas and strict validation rules for authentication,
-email OTP verification, password reset, user profiles, onboarding,
+user profiles, onboarding (including structured delivery address validation),
 and competition evaluation tokens.
 """
 
@@ -83,7 +83,6 @@ CITY_CANONICAL_MAP: dict[str, str] = {
 }
 
 MAX_BUDGET_INR = 100_000.0
-_OTP_RE = re.compile(r"^\d{6}$")
 
 
 def normalize_diet(value: str) -> str:
@@ -97,10 +96,6 @@ def normalize_diet(value: str) -> str:
             "(aliases like 'vegetarian', 'eggetarian', 'non-vegetarian' are accepted)."
         )
     return canonical
-
-
-def is_vegan_diet_input(value: str | None) -> bool:
-    return bool(value and value.strip().lower() == "vegan")
 
 
 def normalize_allergens(values: list[str]) -> list[str]:
@@ -162,13 +157,13 @@ def validate_coordinates(
 
 
 class SignupRequest(BaseModel):
-    """Minimal registration payload — onboarding collects diet/city/allergens later."""
+    """Simple registration payload — onboarding collects food preferences afterward."""
 
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=128)
     confirm_password: str | None = Field(default=None, min_length=8, max_length=128)
 
-    # Optional backward-compatible fields (NOT required during simplified signup)
+    # Optional backward-compatible fields (not required during simplified signup)
     name: str | None = Field(default=None, max_length=120)
     city: str | None = Field(default=None, max_length=80)
     delivery_address: str | None = Field(default=None, max_length=400)
@@ -225,84 +220,6 @@ class SignupRequest(BaseModel):
         validate_coordinates(self.lat, self.lng)
 
 
-class SignupResponse(BaseModel):
-    """Response after initiating email OTP verification (no JWT issued yet)."""
-
-    message: str
-    email: str
-    requires_verification: bool = True
-    expires_in_seconds: int
-    resend_cooldown_seconds: int
-
-
-class VerifyEmailRequest(BaseModel):
-    """Payload to verify a 6-digit email OTP and activate the account."""
-
-    email: EmailStr
-    otp: str = Field(..., min_length=6, max_length=6)
-
-    @field_validator("email")
-    @classmethod
-    def _clean_email(cls, v: EmailStr) -> str:
-        return str(v).strip().lower()
-
-    @field_validator("otp")
-    @classmethod
-    def _clean_otp(cls, v: str) -> str:
-        cleaned = v.strip()
-        if not _OTP_RE.match(cleaned):
-            raise ValueError("Verification code must be a 6-digit number.")
-        return cleaned
-
-
-class ResendOTPRequest(BaseModel):
-    """Payload to request a fresh 6-digit verification code."""
-
-    email: EmailStr
-
-    @field_validator("email")
-    @classmethod
-    def _clean_email(cls, v: EmailStr) -> str:
-        return str(v).strip().lower()
-
-
-class ForgotPasswordRequest(BaseModel):
-    """Payload to request a password reset OTP."""
-
-    email: EmailStr
-
-    @field_validator("email")
-    @classmethod
-    def _clean_email(cls, v: EmailStr) -> str:
-        return str(v).strip().lower()
-
-
-class ResetPasswordRequest(BaseModel):
-    """Payload to verify a reset OTP and set a new password."""
-
-    email: EmailStr
-    otp: str = Field(..., min_length=6, max_length=6)
-    new_password: str = Field(..., min_length=8, max_length=128)
-    confirm_password: str | None = Field(default=None, min_length=8, max_length=128)
-
-    @field_validator("email")
-    @classmethod
-    def _clean_email(cls, v: EmailStr) -> str:
-        return str(v).strip().lower()
-
-    @field_validator("otp")
-    @classmethod
-    def _clean_otp(cls, v: str) -> str:
-        cleaned = v.strip()
-        if not _OTP_RE.match(cleaned):
-            raise ValueError("Verification code must be a 6-digit number.")
-        return cleaned
-
-    def model_post_init(self, __context: Any) -> None:
-        if self.confirm_password is not None and self.new_password != self.confirm_password:
-            raise ValueError("Passwords do not match.")
-
-
 class RefreshTokenRequest(BaseModel):
     """Payload to exchange a valid refresh token for a fresh access token."""
 
@@ -316,7 +233,7 @@ class LogoutRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    """Payload to authenticate an existing verified user."""
+    """Payload to authenticate an existing user."""
 
     email: EmailStr
     password: str = Field(..., min_length=1, max_length=128)
@@ -325,19 +242,6 @@ class LoginRequest(BaseModel):
     @classmethod
     def _clean_email(cls, v: EmailStr) -> str:
         return str(v).strip().lower()
-
-
-class MessageResponse(BaseModel):
-    """Simple non-sensitive confirmation response."""
-
-    message: str
-
-
-class EmailProviderStatusResponse(BaseModel):
-    """Non-secret email provider availability status."""
-
-    configured: bool
-    provider: str | None = None
 
 
 class UserProfileResponse(BaseModel):
@@ -358,7 +262,6 @@ class UserProfileResponse(BaseModel):
     default_budget: float | None = None
     food_preferences: dict[str, Any] = Field(default_factory=dict)
     is_eval_user: bool
-    email_verified: bool = True
     onboarding_completed: bool = True
     created_at: datetime
     updated_at: datetime
@@ -380,7 +283,6 @@ class UserProfileResponse(BaseModel):
             default_budget=user.default_budget,
             food_preferences=prefs,
             is_eval_user=bool(user.is_eval_user),
-            email_verified=bool(getattr(user, "email_verified", True)),
             onboarding_completed=bool(getattr(user, "onboarding_completed", True)),
             created_at=user.created_at,
             updated_at=user.updated_at,
@@ -390,8 +292,7 @@ class UserProfileResponse(BaseModel):
 class UserProfileUpdateRequest(BaseModel):
     """
     Allowed profile & onboarding fields a user can update.
-    Security: `id`, `email`, `password_hash`, `email_verified`, and `is_eval_user`
-    cannot be modified here.
+    Security: `id`, `email`, `password_hash`, and `is_eval_user` cannot be modified here.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -484,7 +385,7 @@ class UserProfileUpdateRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """Bearer JWT response returned on verified login / OTP verification / refresh."""
+    """Bearer JWT response returned on signup, login, and token refresh."""
 
     token: str
     refresh_token: str | None = None

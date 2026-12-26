@@ -5,16 +5,13 @@ import type {
   ConversationListResponse,
   ConversationSummary,
   Dish,
-  EmailProviderStatus,
   MenuResponse,
-  MessageResponse,
   OrderListResponse,
   OrderPreviewResponse,
   OrderResponse,
   RecommendationListResponse,
   RestaurantListResponse,
   RestaurantSummary,
-  SignupResponse,
   TokenResponse,
   UserProfile,
 } from '../types/api'
@@ -177,46 +174,10 @@ export const api = {
   // Health
   health: () => request<{ status: string; service: string }>('/health', {}, { skipAuthRedirect: true }),
 
-  // Auth & Email OTP
-  getEmailStatus: () =>
-    request<EmailProviderStatus>('/api/auth/email-status', {}, { skipAuthRedirect: true }),
-
+  // Auth
   signup: (payload: { email: string; password: string; confirm_password: string }) =>
-    request<SignupResponse>(
-      '/api/auth/signup',
-      { method: 'POST', body: JSON.stringify(payload) },
-      { skipAuthRedirect: true },
-    ),
-
-  verifyEmail: (email: string, otp: string) =>
     request<TokenResponse>(
-      '/api/auth/verify-email',
-      { method: 'POST', body: JSON.stringify({ email, otp }) },
-      { skipAuthRedirect: true },
-    ),
-
-  resendOtp: (email: string) =>
-    request<MessageResponse>(
-      '/api/auth/resend-otp',
-      { method: 'POST', body: JSON.stringify({ email }) },
-      { skipAuthRedirect: true },
-    ),
-
-  forgotPassword: (email: string) =>
-    request<MessageResponse>(
-      '/api/auth/forgot-password',
-      { method: 'POST', body: JSON.stringify({ email }) },
-      { skipAuthRedirect: true },
-    ),
-
-  resetPassword: (payload: {
-    email: string
-    otp: string
-    new_password: string
-    confirm_password: string
-  }) =>
-    request<MessageResponse>(
-      '/api/auth/reset-password',
+      '/api/auth/signup',
       { method: 'POST', body: JSON.stringify(payload) },
       { skipAuthRedirect: true },
     ),

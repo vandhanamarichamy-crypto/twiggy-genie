@@ -73,20 +73,6 @@ def test_db(tmp_path: Path) -> Generator[sessionmaker[Session], None, None]:
         test_engine.dispose()
 
 
-_LAST_SENT_OTPS: dict[str, str] = {}
-
-
-@pytest.fixture(autouse=True)
-def _mock_email_sender(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    _LAST_SENT_OTPS.clear()
-
-    def _capture(*, to_email: str, otp_code: str, purpose: str = "email_verify") -> None:
-        _LAST_SENT_OTPS[to_email.strip().lower()] = otp_code
-
-    monkeypatch.setattr(auth_service, "send_otp_email", _capture)
-    return _LAST_SENT_OTPS
-
-
 @pytest.fixture()
 def client(test_db: sessionmaker[Session]) -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
@@ -97,31 +83,26 @@ def _signup_user(
     client: TestClient,
     email: str = "aarav@example.com",
     password: str = "StrongPass123!",
+    confirm_password: str | None = None,
     name: str = "Aarav",
     city: str = "Bengaluru",
     diet: str = "veg",
     allergens: list[str] | None = None,
     default_budget: float | None = 500,
 ):
-    """Run the real signup -> OTP verification flow (returns verified 200 TokenResponse)."""
-    r_su = client.post(
+    """Create a user directly via `POST /api/auth/signup` (returns 201 TokenResponse)."""
+    return client.post(
         "/api/auth/signup",
         json={
             "name": name,
             "email": email,
             "password": password,
+            "confirm_password": password if confirm_password is None else confirm_password,
             "city": city,
             "diet": diet,
             "allergens": allergens or ["peanut"],
             "default_budget": default_budget,
         },
-    )
-    if r_su.status_code != 202:
-        return r_su
-    otp_code = _LAST_SENT_OTPS[email.strip().lower()]
-    return client.post(
-        "/api/auth/verify-email",
-        json={"email": email, "otp": otp_code},
     )
 
 
@@ -145,7 +126,7 @@ def test_signup_hashes_password_and_creates_cart(
         allergens=["Peanuts", "tree nuts"],
         city="Bangalore",
     )
-    assert res.status_code == 200
+    assert res.status_code == 201
     body = res.json()
     assert body["token"]
     assert body["token_type"] == "bearer"
@@ -167,14 +148,13 @@ def test_signup_hashes_password_and_creates_cart(
         assert db.query(Cart).filter_by(user_id=db_user.id).count() == 1
 
 
-def test_signup_duplicate_email_is_non_enumerating(client: TestClient) -> None:
-    assert _signup_user(client, email="dup@example.com").status_code == 200
+def test_signup_duplicate_email_returns_conflict(client: TestClient) -> None:
+    assert _signup_user(client, email="dup@example.com").status_code == 201
     dup = client.post(
         "/api/auth/signup",
         json={"email": "DUP@example.com", "password": "StrongPassword123!"},
     )
-    # Generic 202 prevents leaking whether an email is already registered.
-    assert dup.status_code == 202
+    assert dup.status_code == 409
     assert "token" not in dup.json()
 
 
@@ -206,7 +186,7 @@ def test_signup_validation_rejects_bad_inputs(
 
 
 def test_login_success_and_invalid_credentials(client: TestClient) -> None:
-    assert _signup_user(client, email="meera@example.com", password="CorrectPassword!1").status_code == 200
+    assert _signup_user(client, email="meera@example.com", password="CorrectPassword!1").status_code == 201
 
     ok = client.post(
         "/api/auth/login",
