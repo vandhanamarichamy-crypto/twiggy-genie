@@ -34,7 +34,7 @@ export function OrderTrackerBar({ status }: { status: OrderStatus }) {
                   completed
                     ? 'bg-emerald-600 text-white'
                     : current
-                      ? 'bg-orange-600 text-white ring-4 ring-orange-100'
+                      ? 'bg-[#C8102E] dark:bg-[#C8102E] text-white ring-4 ring-[#FFF1F3] dark:ring-[#4F252E]'
                       : 'bg-stone-100 text-stone-400'
                 }`}
               >
@@ -42,7 +42,7 @@ export function OrderTrackerBar({ status }: { status: OrderStatus }) {
               </div>
               <span
                 className={`mt-2 text-[11px] font-semibold sm:text-xs ${
-                  current ? 'text-orange-700' : completed ? 'text-emerald-700' : 'text-stone-400'
+                  current ? 'text-[#C8102E] dark:text-[#F0F0F3]' : completed ? 'text-emerald-700' : 'text-stone-400'
                 }`}
               >
                 {step.label}

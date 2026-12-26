@@ -16,7 +16,7 @@ export function CartDrawer() {
       >
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
           <div className="flex items-center gap-2">
-            <ShoppingBag className="h-5 w-5 text-orange-600" />
+            <ShoppingBag className="h-5 w-5 text-[#C8102E] dark:text-[#FF9AAB]" />
             <h2 className="font-display text-lg font-bold text-stone-900">Your Cart</h2>
           </div>
           <button
@@ -50,7 +50,7 @@ export function CartDrawer() {
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-center justify-between rounded-xl bg-orange-50 px-3 py-2 text-xs text-orange-900">
+              <div className="flex items-center justify-between rounded-xl bg-[#FFF1F3] dark:bg-[#242429] px-3 py-2 text-xs text-[#A30D26] dark:text-[#F0F0F3]">
                 <span className="font-semibold">{cart.restaurant_name}</span>
                 <button
                   type="button"
@@ -146,7 +146,7 @@ export function CartDrawer() {
             <Link
               to="/checkout"
               onClick={closeDrawer}
-              className="mt-3 block w-full rounded-xl bg-orange-600 py-2.5 text-center text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700"
+              className="mt-3 block w-full rounded-xl bg-[#C8102E] dark:bg-[#C8102E] py-2.5 text-center text-sm font-semibold text-white shadow-sm transition hover:bg-[#A30D26] dark:hover:bg-[#A30D26]"
             >
               Review &amp; Checkout
             </Link>

@@ -6,9 +6,9 @@ import type { OrderResponse } from '../types/api'
 
 const STATUS_BADGE: Record<string, string> = {
   PLACED: 'bg-sky-50 text-sky-700 ring-sky-200',
-  ACCEPTED: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+  ACCEPTED: 'bg-[#FFF1F3] dark:bg-[#242429] text-[#C8102E] dark:text-[#F0F0F3] ring-[#F2CBD2] dark:ring-[#3F3F48]',
   PREPARING: 'bg-amber-50 text-amber-800 ring-amber-200',
-  OUT_FOR_DELIVERY: 'bg-orange-50 text-orange-700 ring-orange-200',
+  OUT_FOR_DELIVERY: 'bg-[#FFF1F3] dark:bg-[#242429] text-[#C8102E] dark:text-[#F0F0F3] ring-[#F2CBD2] dark:ring-[#3F3F48]',
   DELIVERED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   CANCELLED: 'bg-red-50 text-red-700 ring-red-200',
 }
@@ -52,13 +52,13 @@ export function OrderHistoryPage() {
 
       {loading ? (
         <div className="flex items-center justify-center py-16 text-sm text-stone-500">
-          <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-600" /> Loading orders...
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#C8102E] dark:text-[#FF9AAB]" /> Loading orders...
         </div>
       ) : orders.length === 0 ? (
         <div className="mt-8 rounded-2xl border border-dashed border-stone-300 bg-white py-16 text-center">
           <ClipboardList className="mx-auto h-9 w-9 text-stone-300" />
           <p className="mt-3 font-medium text-stone-700">No orders yet</p>
-          <Link to="/chat" className="mt-2 inline-block text-xs font-semibold text-orange-600 hover:underline">
+          <Link to="/chat" className="mt-2 inline-block text-xs font-semibold text-[#C8102E] dark:text-[#FF9AAB] hover:underline">
             Ask Genie AI to help you order →
           </Link>
         </div>
@@ -68,7 +68,7 @@ export function OrderHistoryPage() {
             <li key={order.id}>
               <Link
                 to={`/orders/${order.id}`}
-                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-orange-300 hover:shadow-md"
+                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-[#D8CCD0] dark:border-[#3F3F48] hover:shadow-md"
               >
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -92,7 +92,7 @@ export function OrderHistoryPage() {
                   <span className="font-display text-base font-extrabold text-stone-900">
                     ₹{order.total_amount.toFixed(2)}
                   </span>
-                  <ArrowRight className="h-4 w-4 text-orange-500" />
+                  <ArrowRight className="h-4 w-4 text-[#C8102E]" />
                 </div>
               </Link>
             </li>

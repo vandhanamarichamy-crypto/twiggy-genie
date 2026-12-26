@@ -9,7 +9,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (loading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-orange-600" />
+        <Loader2 className="h-7 w-7 animate-spin text-[#C8102E] dark:text-[#FF9AAB]" />
         <span className="ml-2 text-sm text-stone-600">Checking session...</span>
       </div>
     )

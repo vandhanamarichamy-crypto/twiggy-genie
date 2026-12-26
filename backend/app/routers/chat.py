@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
@@ -25,6 +26,7 @@ from app.schemas.agent import (
 )
 from app.services.auth import bearer_scheme, get_current_user
 
+logger = logging.getLogger("twiggy_genie.chat")
 router = APIRouter(prefix="/api", tags=["AI Agent & Conversations"])
 
 
@@ -35,6 +37,7 @@ router = APIRouter(prefix="/api", tags=["AI Agent & Conversations"])
 )
 def chat_with_genie(
     payload: ChatRequest,
+    response: Response,
     current_user: User = Depends(get_current_user),
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
@@ -70,6 +73,7 @@ def chat_with_genie(
     updated_mem = final_state.get("updated_memory_state") or {}
     reply = final_state.get("assistant_reply") or ""
 
+    t_db_start = time.perf_counter()
     memory.persist_turn(
         db=db,
         conv=conv,
@@ -79,6 +83,7 @@ def chat_with_genie(
         guardrail_events=guardrail_events,
         updated_memory_state=updated_mem,
     )
+    db_persist_ms = round((time.perf_counter() - t_db_start) * 1000.0, 2)
 
     total_ms = round((time.perf_counter() - t_req_start) * 1000.0, 2)
     timing = final_state.get("timing_ms") or {}
@@ -88,8 +93,20 @@ def chat_with_genie(
         mcp_tools_ms=float(timing.get("mcp_tools_ms") or 0.0),
         reply_llm_ms=float(timing.get("reply_llm_ms") or 0.0),
         orchestration_ms=float(timing.get("orchestration_ms") or 0.0),
+        db_persist_ms=db_persist_ms,
         gemini_calls=int(final_state.get("gemini_calls_made") or 0),
         reply_polish_skipped=bool(final_state.get("reply_polish_skipped", True)),
+    )
+    response.headers["X-Process-Time-Ms"] = f"{total_ms:.1f}"
+    logger.info(
+        "agent.chat intent=%s engine=%s total_ms=%.1f intent_llm_ms=%.1f mcp_ms=%.1f orch_ms=%.1f db_ms=%.1f",
+        final_state.get("intent"),
+        final_state.get("engine_used"),
+        total_ms,
+        latency.intent_llm_ms,
+        latency.mcp_tools_ms,
+        latency.orchestration_ms,
+        db_persist_ms,
     )
 
     stage = updated_mem.get("awaiting_confirmation_stage")
@@ -105,6 +122,9 @@ def chat_with_genie(
         cart=final_state.get("cart_snapshot"),
         order_preview=final_state.get("order_preview"),
         order=final_state.get("order_result"),
+        restaurants=list(final_state.get("restaurant_cards") or []),
+        dishes=list(final_state.get("dish_cards") or []),
+        order_options=list(final_state.get("order_options") or []),
         active_restaurant_id=updated_mem.get("active_restaurant_id"),
         awaiting_confirmation=bool(updated_mem.get("pending_confirmation_id")),
         awaiting_high_value_confirmation=(stage == "high_value_final"),

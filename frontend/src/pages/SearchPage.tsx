@@ -96,12 +96,12 @@ export function SearchPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search restaurant name, cuisine, city, or ID (e.g. R001)..."
-              className="w-full rounded-xl border border-stone-300 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+              className="w-full rounded-xl border border-stone-300 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-[#C8102E] dark:focus:border-[#C8102E] focus:ring-2 focus:ring-[#FFF1F3] dark:focus:ring-[#4A1C26]"
             />
           </div>
           <button
             type="submit"
-            className="rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700"
+            className="rounded-xl bg-[#C8102E] dark:bg-[#C8102E] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#A30D26] dark:hover:bg-[#A30D26]"
           >
             Search
           </button>
@@ -169,14 +169,14 @@ export function SearchPage() {
                 type="checkbox"
                 checked={openOnly}
                 onChange={(e) => setOpenOnly(e.target.checked)}
-                className="accent-orange-600"
+                className="accent-[#C8102E]"
               />
               Open only
             </label>
             <button
               type="button"
               onClick={resetFilters}
-              className="text-xs font-semibold text-orange-600 hover:underline"
+              className="text-xs font-semibold text-[#C8102E] dark:text-[#FF9AAB] hover:underline"
             >
               Reset
             </button>
@@ -192,7 +192,7 @@ export function SearchPage() {
 
       {loading ? (
         <div className="flex items-center justify-center py-16 text-sm text-stone-500">
-          <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-600" /> Searching restaurants...
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#C8102E] dark:text-[#FF9AAB]" /> Searching restaurants...
         </div>
       ) : results.length === 0 ? (
         <div className="mt-8 rounded-2xl border border-dashed border-stone-300 bg-white py-16 text-center">
@@ -201,7 +201,7 @@ export function SearchPage() {
           <button
             type="button"
             onClick={resetFilters}
-            className="mt-2 text-xs font-semibold text-orange-600 hover:underline"
+            className="mt-2 text-xs font-semibold text-[#C8102E] dark:text-[#FF9AAB] hover:underline"
           >
             Clear filters
           </button>

@@ -76,7 +76,7 @@ export function OrderTrackingPage() {
   if (loading && !order) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center text-sm text-stone-500">
-        <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-600" /> Loading order status...
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#C8102E] dark:text-[#FF9AAB]" /> Loading order status...
       </div>
     )
   }
@@ -84,7 +84,7 @@ export function OrderTrackingPage() {
   if (!order) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-12">
-        <Link to="/orders" className="inline-flex items-center gap-1 text-sm font-semibold text-orange-600">
+        <Link to="/orders" className="inline-flex items-center gap-1 text-sm font-semibold text-[#C8102E] dark:text-[#FF9AAB]">
           <ArrowLeft className="h-4 w-4" /> Back to orders
         </Link>
         <div className="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-red-700 ring-1 ring-red-200">
@@ -98,7 +98,7 @@ export function OrderTrackingPage() {
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-8">
-      <Link to="/orders" className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 hover:text-orange-600">
+      <Link to="/orders" className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 hover:text-[#C8102E] dark:text-[#FF9AAB]">
         <ArrowLeft className="h-3.5 w-3.5" /> Back to order history
       </Link>
 
@@ -135,7 +135,7 @@ export function OrderTrackingPage() {
             type="button"
             disabled={busy}
             onClick={handleAdvance}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:bg-indigo-300"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#C8102E] dark:bg-[#C8102E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#A30D26] dark:hover:bg-[#A30D26] disabled:bg-[#C8102E]/50"
             title="Authenticated demo/dev simulator advancing one valid lifecycle transition"
           >
             <FastForward className="h-3.5 w-3.5" /> Simulate Next Status

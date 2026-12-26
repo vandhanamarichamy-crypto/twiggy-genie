@@ -23,6 +23,7 @@ from app.routers import eval as eval_router
 from app.routers import orders as orders_router
 from app.routers import profile as profile_router
 from app.routers import restaurants as restaurants_router
+from app.routers import voice as voice_router
 
 
 @asynccontextmanager
@@ -63,6 +64,9 @@ app.include_router(orders_router.router)
 
 # Phase 6 routers (LangGraph AI Agent & Conversation Memory)
 app.include_router(chat_router.router)
+
+# Live Voice Conversation authenticated WebSocket router
+app.include_router(voice_router.router)
 
 # Phase 5 Remote MCP Server (Streamable HTTP at exact `/mcp` path, no redirect)
 app.router.routes.append(

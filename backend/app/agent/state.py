@@ -37,6 +37,9 @@ class GenieState(TypedDict, total=False):
     cart_snapshot: dict[str, Any] | None
     order_preview: dict[str, Any] | None
     order_result: dict[str, Any] | None
+    restaurant_cards: list[dict[str, Any]]
+    dish_cards: list[dict[str, Any]]
+    order_options: list[dict[str, Any]]
 
     # Performance & latency telemetry (milliseconds, no secrets)
     timing_ms: dict[str, float]

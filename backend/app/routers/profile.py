@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/profile", tags=["User Profile"])
 def get_profile(
     current_user: User = Depends(get_current_user),
 ) -> UserProfileResponse:
-    return UserProfileResponse.model_validate(current_user)
+    return UserProfileResponse.from_user(current_user)
 
 
 @router.put(
@@ -35,7 +35,7 @@ def replace_profile(
     db: Session = Depends(get_db),
 ) -> UserProfileResponse:
     updated = update_user_profile(db, current_user, payload)
-    return UserProfileResponse.model_validate(updated)
+    return UserProfileResponse.from_user(updated)
 
 
 @router.patch(
@@ -49,7 +49,7 @@ def patch_profile(
     db: Session = Depends(get_db),
 ) -> UserProfileResponse:
     updated = update_user_profile(db, current_user, payload)
-    return UserProfileResponse.model_validate(updated)
+    return UserProfileResponse.from_user(updated)
 
 
 @router.get(
@@ -66,4 +66,4 @@ def get_profile_by_id(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not allowed to access another user's profile.",
         )
-    return UserProfileResponse.model_validate(current_user)
+    return UserProfileResponse.from_user(current_user)

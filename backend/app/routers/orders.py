@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -70,6 +70,25 @@ def list_orders(
     db: Session = Depends(get_db),
 ) -> OrderListResponse:
     return commerce.list_orders(db=db, user=current_user)
+
+
+@router.get(
+    "/recent",
+    response_model=OrderListResponse,
+    summary="List recent owned orders, optionally filtered by restaurant name",
+)
+def get_recent_orders(
+    restaurant: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=5, ge=1, le=20),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderListResponse:
+    return commerce.find_recent_orders(
+        db=db,
+        user=current_user,
+        restaurant_query=restaurant,
+        limit=limit,
+    )
 
 
 @router.get(

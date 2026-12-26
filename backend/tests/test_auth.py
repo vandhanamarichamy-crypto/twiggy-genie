@@ -19,7 +19,9 @@ from app.config import settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import Cart, User
+from app.services import auth as auth_service
 from app.services.auth import (
+    clear_rate_limits,
     clear_revoked_tokens,
     create_access_token,
     get_user_from_bearer_token,
@@ -60,13 +62,29 @@ def test_db(tmp_path: Path) -> Generator[sessionmaker[Session], None, None]:
 
     app.dependency_overrides[get_db] = _override_get_db
     clear_revoked_tokens()
+    clear_rate_limits()
     try:
         yield testing_session
     finally:
         clear_revoked_tokens()
+        clear_rate_limits()
         app.dependency_overrides.clear()
         Base.metadata.drop_all(bind=test_engine)
         test_engine.dispose()
+
+
+_LAST_SENT_OTPS: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def _mock_email_sender(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    _LAST_SENT_OTPS.clear()
+
+    def _capture(*, to_email: str, otp_code: str, purpose: str = "email_verify") -> None:
+        _LAST_SENT_OTPS[to_email.strip().lower()] = otp_code
+
+    monkeypatch.setattr(auth_service, "send_otp_email", _capture)
+    return _LAST_SENT_OTPS
 
 
 @pytest.fixture()
@@ -85,7 +103,8 @@ def _signup_user(
     allergens: list[str] | None = None,
     default_budget: float | None = 500,
 ):
-    return client.post(
+    """Run the real signup -> OTP verification flow (returns verified 200 TokenResponse)."""
+    r_su = client.post(
         "/api/auth/signup",
         json={
             "name": name,
@@ -96,6 +115,13 @@ def _signup_user(
             "allergens": allergens or ["peanut"],
             "default_budget": default_budget,
         },
+    )
+    if r_su.status_code != 202:
+        return r_su
+    otp_code = _LAST_SENT_OTPS[email.strip().lower()]
+    return client.post(
+        "/api/auth/verify-email",
+        json={"email": email, "otp": otp_code},
     )
 
 
@@ -119,7 +145,7 @@ def test_signup_hashes_password_and_creates_cart(
         allergens=["Peanuts", "tree nuts"],
         city="Bangalore",
     )
-    assert res.status_code == 201
+    assert res.status_code == 200
     body = res.json()
     assert body["token"]
     assert body["token_type"] == "bearer"
@@ -141,10 +167,15 @@ def test_signup_hashes_password_and_creates_cart(
         assert db.query(Cart).filter_by(user_id=db_user.id).count() == 1
 
 
-def test_signup_duplicate_email_returns_409(client: TestClient) -> None:
-    assert _signup_user(client, email="dup@example.com").status_code == 201
-    dup = _signup_user(client, email="DUP@example.com")
-    assert dup.status_code == 409
+def test_signup_duplicate_email_is_non_enumerating(client: TestClient) -> None:
+    assert _signup_user(client, email="dup@example.com").status_code == 200
+    dup = client.post(
+        "/api/auth/signup",
+        json={"email": "DUP@example.com", "password": "StrongPassword123!"},
+    )
+    # Generic 202 prevents leaking whether an email is already registered.
+    assert dup.status_code == 202
+    assert "token" not in dup.json()
 
 
 @pytest.mark.parametrize(
@@ -175,7 +206,7 @@ def test_signup_validation_rejects_bad_inputs(
 
 
 def test_login_success_and_invalid_credentials(client: TestClient) -> None:
-    assert _signup_user(client, email="meera@example.com", password="CorrectPassword!1").status_code == 201
+    assert _signup_user(client, email="meera@example.com", password="CorrectPassword!1").status_code == 200
 
     ok = client.post(
         "/api/auth/login",

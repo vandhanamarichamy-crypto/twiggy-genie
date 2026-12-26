@@ -91,6 +91,10 @@ def _summarize_tool_output(tool_name: str, data: dict[str, Any]) -> str:
         return f"Order {data.get('id', '')} status: {data.get('status', '')}."
     if tool_name == "cancel_order":
         return f"Order {data.get('id', '')} status: {data.get('status', '')}."
+    if tool_name == "list_recent_orders":
+        return f"Found {data.get('total', len(data.get('orders', [])))} recent order(s)."
+    if tool_name == "search_dishes":
+        return f"Found {len(data.get('dishes', []))} safe matching dish(es)."
     return "Completed successfully."
 
 
@@ -252,6 +256,151 @@ class MCPToolClient:
             "error": None if ok else str(err),
         }
         return ok, data, trace
+
+    def call_tools_parallel(
+        self, calls: list[tuple[str, dict[str, Any]]]
+    ) -> list[tuple[bool, dict[str, Any] | None, dict[str, Any]]]:
+        """
+        Execute multiple independent read-only MCP tool calls concurrently.
+        Preserves the exact input ordering of results and traces.
+        """
+        if not calls:
+            return []
+        if len(calls) == 1:
+            return [self.call_tool(calls[0][0], calls[0][1])]
+        workers = min(4, len(calls))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(self.call_tool, name, args) for name, args in calls]
+            return [f.result(timeout=35.0) for f in futures]
+
+
+def call_recent_orders_service(
+    db: Session,
+    user: User,
+    *,
+    restaurant_query: str | None = None,
+    limit: int = 5,
+) -> tuple[bool, dict[str, Any] | None, dict[str, Any]]:
+    """
+    Authenticated commerce-service lookup for recent orders (optionally by
+    restaurant name). Honestly traced as `via="commerce_api"` so `/mcp` keeps
+    the exact 8 competition tool names unchanged.
+    """
+    start = time.perf_counter()
+    args: dict[str, Any] = {"limit": limit}
+    if restaurant_query:
+        args["restaurant"] = restaurant_query
+    try:
+        res = commerce.find_recent_orders(
+            db, user, restaurant_query=restaurant_query, limit=limit
+        )
+        data = res.model_dump(mode="json")
+        ok, err = True, None
+    except HTTPException as exc:
+        ok, data, err = False, None, str(exc.detail)
+    except Exception as exc:
+        ok, data, err = False, None, str(exc)
+
+    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+    trace = {
+        "tool": "list_recent_orders",
+        "via": "commerce_api",
+        "arguments": sanitize_trace_data(args),
+        "status": "success" if ok else "error",
+        "duration_ms": elapsed_ms,
+        "summary": (
+            _summarize_tool_output("list_recent_orders", data or {})
+            if ok
+            else f"Rejected: {err}"
+        ),
+        "error": None if ok else str(err),
+    }
+    return ok, data, trace
+
+
+def call_dish_search_service(
+    db: Session,
+    user: User,
+    *,
+    query: str | None = None,
+    city: str | None = None,
+    cuisine: str | None = None,
+    jain_only: bool = False,
+    max_price: float | None = None,
+    min_spice: int | None = None,
+    max_spice: int | None = None,
+    max_eta_minutes: int | None = None,
+    limit: int = 8,
+) -> tuple[bool, dict[str, Any] | None, dict[str, Any]]:
+    """
+    Authenticated cross-restaurant safe dish discovery using shared
+    `commerce.search_dishes()`. Enforces diet, Jain, allergen, missing-allergen,
+    and open-restaurant rules strictly on the backend.
+    """
+    start = time.perf_counter()
+    args: dict[str, Any] = {
+        k: v
+        for k, v in {
+            "query": query,
+            "city": city,
+            "cuisine": cuisine,
+            "jain_only": jain_only or None,
+            "max_price": max_price,
+            "min_spice": min_spice,
+            "max_spice": max_spice,
+            "max_eta_minutes": max_eta_minutes,
+            "limit": limit,
+        }.items()
+        if v is not None
+    }
+    try:
+        diag = commerce.search_dishes_with_diagnostics(
+            db=db,
+            user=user,
+            query=query,
+            city=city,
+            cuisine=cuisine,
+            jain_only=jain_only,
+            max_price=max_price,
+            min_spice=min_spice,
+            max_spice=max_spice,
+            open_only=True,
+            max_eta_minutes=max_eta_minutes,
+            safe_only=True,
+            strict_dish_name=bool(query and query.strip()),
+            limit=limit,
+        )
+        data = {
+            "dishes": [d.model_dump(mode="json") for d in diag["dishes"]],
+            "matched_terms": diag["matched_terms"],
+            "total_db_matches": diag["total_db_matches"],
+            "closed_matches": diag["closed_matches"],
+            "city_matches": diag["city_matches"],
+            "excluded_by_safety": diag["excluded_by_safety"],
+            "excluded_by_filters": diag["excluded_by_filters"],
+            "excluded_reasons": diag["excluded_reasons"],
+        }
+        ok, err = True, None
+    except HTTPException as exc:
+        ok, data, err = False, None, str(exc.detail)
+    except Exception as exc:
+        ok, data, err = False, None, str(exc)
+
+    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+    trace = {
+        "tool": "search_dishes",
+        "via": "commerce_api",
+        "arguments": sanitize_trace_data(args),
+        "status": "success" if ok else "error",
+        "duration_ms": elapsed_ms,
+        "summary": (
+            _summarize_tool_output("search_dishes", data or {})
+            if ok
+            else f"Rejected: {err}"
+        ),
+        "error": None if ok else str(err),
+    }
+    return ok, data, trace
 
 
 def call_cart_edit_service(

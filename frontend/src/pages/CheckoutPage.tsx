@@ -62,7 +62,7 @@ export function CheckoutPage() {
         <p className="mt-1 text-sm text-stone-500">Add safe dishes before checking out.</p>
         <Link
           to="/search"
-          className="mt-5 inline-block rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-orange-700"
+          className="mt-5 inline-block rounded-xl bg-[#C8102E] dark:bg-[#C8102E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#A30D26] dark:hover:bg-[#A30D26]"
         >
           Browse Restaurants
         </Link>
@@ -191,7 +191,7 @@ export function CheckoutPage() {
                 type="button"
                 disabled={placing || (preview.requires_extra_confirmation && !extraConfirmChecked)}
                 onClick={handlePlace}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:bg-stone-300"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#C8102E] dark:bg-[#C8102E] py-2.5 text-sm font-bold text-white transition hover:bg-[#A30D26] dark:hover:bg-[#A30D26] disabled:cursor-not-allowed disabled:bg-stone-300"
               >
                 {placing && <Loader2 className="h-4 w-4 animate-spin" />}
                 Confirm &amp; Place Order (₹{preview.total_amount.toFixed(2)})

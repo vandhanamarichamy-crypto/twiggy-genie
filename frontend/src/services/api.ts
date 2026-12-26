@@ -5,13 +5,16 @@ import type {
   ConversationListResponse,
   ConversationSummary,
   Dish,
+  EmailProviderStatus,
   MenuResponse,
+  MessageResponse,
   OrderListResponse,
   OrderPreviewResponse,
   OrderResponse,
   RecommendationListResponse,
   RestaurantListResponse,
   RestaurantSummary,
+  SignupResponse,
   TokenResponse,
   UserProfile,
 } from '../types/api'
@@ -20,6 +23,7 @@ const RAW_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'h
 export const API_BASE_URL = RAW_BASE.replace(/\/+$/, '')
 
 const TOKEN_STORAGE_KEY = 'twiggy_genie_token'
+const REFRESH_TOKEN_STORAGE_KEY = 'twiggy_genie_refresh_token'
 
 export function getStoredToken(): string | null {
   try {
@@ -41,15 +45,37 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+export function getStoredRefreshToken(): string | null {
+  try {
+    return localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setStoredRefreshToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token)
+    } else {
+      localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 export class ApiError extends Error {
   status: number
+  code?: string
   detail: unknown
 
-  constructor(message: string, status: number, detail?: unknown) {
+  constructor(message: string, status: number, detail?: unknown, code?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.detail = detail
+    this.code = code
   }
 }
 
@@ -121,7 +147,13 @@ async function request<T>(
     if (response.status === 401 && !skipAuthRedirect && unauthorizedHandler) {
       unauthorizedHandler()
     }
-    throw new ApiError(extractErrorMessage(parsed, response.status), response.status, parsed)
+    const rawDetail =
+      parsed && typeof parsed === 'object' ? (parsed as { detail?: unknown }).detail : undefined
+    const errCode =
+      rawDetail && typeof rawDetail === 'object' && 'code' in rawDetail
+        ? String((rawDetail as { code?: unknown }).code || '')
+        : undefined
+    throw new ApiError(extractErrorMessage(parsed, response.status), response.status, parsed, errCode)
   }
 
   return parsed as T
@@ -145,20 +177,54 @@ export const api = {
   // Health
   health: () => request<{ status: string; service: string }>('/health', {}, { skipAuthRedirect: true }),
 
-  // Auth
-  signup: (payload: {
-    name: string
-    email: string
-    password: string
-    city: string
-    delivery_address?: string | null
-    diet: string
-    allergens: string[]
-    default_budget?: number | null
-  }) =>
-    request<TokenResponse>(
+  // Auth & Email OTP
+  getEmailStatus: () =>
+    request<EmailProviderStatus>('/api/auth/email-status', {}, { skipAuthRedirect: true }),
+
+  signup: (payload: { email: string; password: string; confirm_password: string }) =>
+    request<SignupResponse>(
       '/api/auth/signup',
       { method: 'POST', body: JSON.stringify(payload) },
+      { skipAuthRedirect: true },
+    ),
+
+  verifyEmail: (email: string, otp: string) =>
+    request<TokenResponse>(
+      '/api/auth/verify-email',
+      { method: 'POST', body: JSON.stringify({ email, otp }) },
+      { skipAuthRedirect: true },
+    ),
+
+  resendOtp: (email: string) =>
+    request<MessageResponse>(
+      '/api/auth/resend-otp',
+      { method: 'POST', body: JSON.stringify({ email }) },
+      { skipAuthRedirect: true },
+    ),
+
+  forgotPassword: (email: string) =>
+    request<MessageResponse>(
+      '/api/auth/forgot-password',
+      { method: 'POST', body: JSON.stringify({ email }) },
+      { skipAuthRedirect: true },
+    ),
+
+  resetPassword: (payload: {
+    email: string
+    otp: string
+    new_password: string
+    confirm_password: string
+  }) =>
+    request<MessageResponse>(
+      '/api/auth/reset-password',
+      { method: 'POST', body: JSON.stringify(payload) },
+      { skipAuthRedirect: true },
+    ),
+
+  refreshToken: (refreshToken: string) =>
+    request<TokenResponse>(
+      '/api/auth/refresh',
+      { method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }) },
       { skipAuthRedirect: true },
     ),
 
@@ -169,12 +235,34 @@ export const api = {
       { skipAuthRedirect: true },
     ),
 
-  logout: () => request<{ message: string }>('/api/auth/logout', { method: 'POST' }, { skipAuthRedirect: true }),
+  logout: (refreshToken?: string | null) =>
+    request<{ message: string }>(
+      '/api/auth/logout',
+      {
+        method: 'POST',
+        body: JSON.stringify({ refresh_token: refreshToken || null }),
+      },
+      { skipAuthRedirect: true },
+    ),
 
-  // Profile
+  // Profile & Onboarding
   getProfile: () => request<UserProfile>('/api/profile'),
-  updateProfile: (payload: Partial<Pick<UserProfile, 'name' | 'delivery_address' | 'city' | 'lat' | 'lng' | 'diet' | 'allergens' | 'default_budget' | 'food_preferences'>>) =>
-    request<UserProfile>('/api/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
+  updateProfile: (
+    payload: Partial<
+      Pick<
+        UserProfile,
+        | 'name'
+        | 'delivery_address'
+        | 'city'
+        | 'lat'
+        | 'lng'
+        | 'allergens'
+        | 'default_budget'
+        | 'food_preferences'
+        | 'onboarding_completed'
+      >
+    > & { diet?: string; is_vegan?: boolean },
+  ) => request<UserProfile>('/api/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
 
   // Restaurants & Dishes
   searchRestaurants: (params: {

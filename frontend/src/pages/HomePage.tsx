@@ -50,10 +50,10 @@ export function HomePage() {
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Personalized welcome banner */}
-      <div className="rounded-3xl bg-gradient-to-r from-stone-900 via-stone-800 to-orange-900 p-6 text-white shadow-md sm:p-8">
+      <div className="rounded-3xl bg-gradient-to-r from-[#24171B] via-[#A30D26] to-[#C8102E] p-6 text-[#FFFFFF] shadow-md sm:p-8">
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div>
-            <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-orange-100">
+            <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-[#FFF1F3]">
               <ShieldCheck className="h-3.5 w-3.5" />
               Profile guardrails active: {user?.diet.toUpperCase()}
               {user?.allergens.length ? ` • No ${user.allergens.join(', ')}` : ''}
@@ -67,7 +67,7 @@ export function HomePage() {
           </div>
           <Link
             to="/chat"
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-orange-500 px-5 py-3 text-sm font-bold text-white shadow transition hover:bg-orange-600"
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#C8102E] px-5 py-3 text-sm font-bold text-white shadow transition hover:bg-[#A30D26] dark:bg-[#C8102E]"
           >
             <BotMessageSquare className="h-4 w-4" />
             Order with Genie AI
@@ -96,7 +96,7 @@ export function HomePage() {
 
       {loading ? (
         <div className="flex items-center justify-center py-20 text-sm text-stone-500">
-          <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-600" />
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#C8102E] dark:text-[#FF9AAB]" />
           Loading open restaurants &amp; safe picks...
         </div>
       ) : (
@@ -105,10 +105,10 @@ export function HomePage() {
           <section className="mt-10">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 font-display text-xl font-extrabold text-stone-900">
-                <Sparkles className="h-5 w-5 text-orange-500" />
+                <Sparkles className="h-5 w-5 text-[#C8102E]" />
                 Safe Picks For You
               </h2>
-              <Link to="/chat" className="text-xs font-semibold text-orange-600 hover:underline">
+              <Link to="/chat" className="text-xs font-semibold text-[#C8102E] dark:text-[#FF9AAB] hover:underline">
                 Ask Genie for more →
               </Link>
             </div>
@@ -134,7 +134,7 @@ export function HomePage() {
               <h2 className="font-display text-xl font-extrabold text-stone-900">
                 Open Restaurants in {user?.city}
               </h2>
-              <Link to="/search" className="text-xs font-semibold text-orange-600 hover:underline">
+              <Link to="/search" className="text-xs font-semibold text-[#C8102E] dark:text-[#FF9AAB] hover:underline">
                 View all &amp; filter →
               </Link>
             </div>

@@ -1,221 +1,170 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AlertCircle, Loader2, UserPlus } from 'lucide-react'
+import { AlertCircle, AlertTriangle, Loader2, Mail, Lock, UserPlus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-import { ALLERGEN_OPTIONS, DIET_OPTIONS, SUPPORTED_CITIES } from '../types/api'
+import { api } from '../services/api'
 
 export function SignupPage() {
   const { signup } = useAuth()
   const navigate = useNavigate()
 
-  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [city, setCity] = useState<string>('Bengaluru')
-  const [address, setAddress] = useState('')
-  const [diet, setDiet] = useState('veg')
-  const [allergens, setAllergens] = useState<string[]>([])
-  const [budget, setBudget] = useState('500')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null)
 
-  const toggleAllergen = (value: string) => {
-    setAllergens((prev) =>
-      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
-    )
-  }
+  useEffect(() => {
+    api
+      .getEmailStatus()
+      .then((res) => setEmailConfigured(res.configured))
+      .catch(() => setEmailConfigured(null))
+  }, [])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setSubmitting(true)
     setError(null)
+
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.')
+      return
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.')
+      return
+    }
+
+    setSubmitting(true)
     try {
-      await signup({
-        name,
-        email,
-        password,
-        city,
-        delivery_address: address.trim() || null,
-        diet,
-        allergens,
-        default_budget: budget.trim() ? Number(budget) : null,
+      const res = await signup(email.trim().toLowerCase(), password, confirmPassword)
+      navigate(`/verify-email?email=${encodeURIComponent(res.email)}`, {
+        replace: true,
+        state: {
+          email: res.email,
+          message: res.message,
+          cooldown: res.resend_cooldown_seconds,
+          expiresIn: res.expires_in_seconds,
+        },
       })
-      navigate('/home', { replace: true })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Signup failed.')
+      setError(err instanceof Error ? err.message : 'Could not create account.')
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-10">
-      <div className="rounded-3xl border border-stone-200 bg-white p-8 shadow-sm">
-        <h1 className="font-display text-2xl font-extrabold text-stone-900">
-          Create your Twiggy Genie account
-        </h1>
-        <p className="mt-1 text-sm text-stone-500">
-          Your dietary rules &amp; allergens are enforced on every recommendation, cart update, and order.
-        </p>
+    <div className="mx-auto flex min-h-[78vh] max-w-md items-center px-4 py-12">
+      <div className="w-full rounded-3xl border border-[var(--tg-border)] bg-[var(--tg-surface)] p-8 shadow-sm">
+        <div className="text-center">
+          <h1 className="font-display text-2xl font-extrabold text-[#24171B] dark:text-[#F4F4F5]">
+            Create your account
+          </h1>
+          <p className="mt-1.5 text-sm text-[#5A464C] dark:text-[#C4C4CC]">
+            Verify your email in seconds — set your food preferences right after.
+          </p>
+        </div>
+
+        {emailConfigured === false && (
+          <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-amber-50 p-3.5 text-xs text-amber-900 ring-1 ring-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              <strong>Email service not configured:</strong> Set <code>RESEND_API_KEY</code> and{' '}
+              <code>EMAIL_FROM</code> on the backend server to send real verification codes.
+            </span>
+          </div>
+        )}
 
         {error && (
-          <div className="mt-4 flex items-start gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200">
+          <div className="mt-5 flex items-start gap-2 rounded-2xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="su-name" className="block text-xs font-semibold text-stone-700">
-                Full name
-              </label>
-              <input
-                id="su-name"
-                required
-                minLength={2}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
-                placeholder="Priya Nair"
-              />
-            </div>
-            <div>
-              <label htmlFor="su-email" className="block text-xs font-semibold text-stone-700">
-                Email address
-              </label>
+          <div>
+            <label
+              htmlFor="su-email"
+              className="block text-xs font-semibold text-[#24171B] dark:text-[#F0F0F3]"
+            >
+              Email address
+            </label>
+            <div className="relative mt-1.5">
+              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#C8102E]" />
               <input
                 id="su-email"
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
-                placeholder="priya@example.com"
+                className="w-full rounded-xl border border-[var(--tg-border-strong)] bg-[var(--tg-surface)] py-2.5 pl-10 pr-3.5 text-sm outline-none transition focus:border-[#C8102E] focus:ring-2 focus:ring-[#FFF1F3] dark:focus:border-[#C8102E] dark:focus:ring-[#4A1C26]"
+                placeholder="you@example.com"
               />
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="su-password" className="block text-xs font-semibold text-stone-700">
-                Password (min 8 chars)
-              </label>
+          <div>
+            <label
+              htmlFor="su-password"
+              className="block text-xs font-semibold text-[#24171B] dark:text-[#F0F0F3]"
+            >
+              Password
+            </label>
+            <div className="relative mt-1.5">
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#C8102E]" />
               <input
                 id="su-password"
                 type="password"
                 required
                 minLength={8}
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="su-city" className="block text-xs font-semibold text-stone-700">
-                City
-              </label>
-              <select
-                id="su-city"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
-              >
-                {SUPPORTED_CITIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="su-diet" className="block text-xs font-semibold text-stone-700">
-                Dietary preference
-              </label>
-              <select
-                id="su-diet"
-                value={diet}
-                onChange={(e) => setDiet(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
-              >
-                {DIET_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="su-budget" className="block text-xs font-semibold text-stone-700">
-                Default budget (₹)
-              </label>
-              <input
-                id="su-budget"
-                type="number"
-                min={0}
-                max={100000}
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+                className="w-full rounded-xl border border-[var(--tg-border-strong)] bg-[var(--tg-surface)] py-2.5 pl-10 pr-3.5 text-sm outline-none transition focus:border-[#C8102E] focus:ring-2 focus:ring-[#FFF1F3] dark:focus:border-[#C8102E] dark:focus:ring-[#4A1C26]"
+                placeholder="At least 8 characters"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="su-address" className="block text-xs font-semibold text-stone-700">
-              Delivery address (optional)
+            <label
+              htmlFor="su-confirm-password"
+              className="block text-xs font-semibold text-[#24171B] dark:text-[#F0F0F3]"
+            >
+              Confirm password
             </label>
-            <input
-              id="su-address"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
-              placeholder="Indiranagar 100 Feet Road"
-            />
-          </div>
-
-          <div>
-            <span className="block text-xs font-semibold text-stone-700">
-              Allergens to strictly exclude
-            </span>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {ALLERGEN_OPTIONS.map(({ value, label }) => {
-                const active = allergens.includes(value)
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => toggleAllergen(value)}
-                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ring-1 ${
-                      active
-                        ? 'bg-red-600 text-white ring-red-600'
-                        : 'bg-stone-50 text-stone-700 ring-stone-200 hover:bg-stone-100'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                )
-              })}
+            <div className="relative mt-1.5">
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#C8102E]" />
+              <input
+                id="su-confirm-password"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full rounded-xl border border-[var(--tg-border-strong)] bg-[var(--tg-surface)] py-2.5 pl-10 pr-3.5 text-sm outline-none transition focus:border-[#C8102E] focus:ring-2 focus:ring-[#FFF1F3] dark:focus:border-[#C8102E] dark:focus:ring-[#4A1C26]"
+                placeholder="Re-enter password"
+              />
             </div>
           </div>
 
           <button
             type="submit"
             disabled={submitting}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700 disabled:bg-orange-300"
+            className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#C8102E] py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#A30D26] disabled:bg-[#C8102E]/50 dark:bg-[#C8102E] dark:hover:bg-[#A30D26]"
           >
             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-            Create Account
+            {submitting ? 'Sending verification code...' : 'Create Account'}
           </button>
         </form>
 
-        <p className="mt-5 text-center text-xs text-stone-600">
+        <p className="mt-6 text-center text-xs text-[#5A464C] dark:text-[#C4C4CC]">
           Already have an account?{' '}
-          <Link to="/login" className="font-semibold text-orange-600 hover:underline">
+          <Link to="/login" className="font-bold text-[#C8102E] hover:underline dark:text-[#F0F0F3]">
             Log in
           </Link>
         </p>

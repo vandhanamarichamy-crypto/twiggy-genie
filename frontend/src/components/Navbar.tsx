@@ -6,18 +6,22 @@ import {
   Home,
   LogOut,
   Menu,
+  Moon,
   Search,
   ShoppingBag,
   Sparkles,
+  Sun,
   User,
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
+import { useTheme } from '../context/ThemeContext'
 
 export function Navbar() {
   const { user, logout } = useAuth()
   const { cart, openDrawer } = useCart()
+  const { theme, toggleTheme } = useTheme()
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -34,6 +38,7 @@ export function Navbar() {
       ]
     : [
         { to: '/search', label: 'Explore', icon: Search },
+        { to: '/project-walkthrough', label: 'How It Works', icon: Sparkles },
       ]
 
   const handleLogout = async () => {
@@ -43,17 +48,17 @@ export function Navbar() {
   }
 
   return (
-    <header className="sticky top-0 z-40 border-b border-stone-200/80 bg-[#FFFBF5]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-[var(--tg-border)] bg-[var(--tg-bg)]/95 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <Link
           to={user ? '/home' : '/'}
           className="flex items-center gap-2 font-display text-lg font-extrabold tracking-tight text-stone-900"
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white shadow-sm">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#C8102E] to-[#C8102E] text-white shadow-sm">
             <Sparkles className="h-5 w-5" />
           </span>
           <span>
-            Twiggy <span className="text-orange-600">Genie</span>
+            Twiggy <span className="text-[#C8102E] dark:text-[#F0F0F3]">Genie</span>
           </span>
         </Link>
 
@@ -67,8 +72,8 @@ export function Navbar() {
                 to={to}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
                   active
-                    ? 'bg-orange-100 text-orange-700'
-                    : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                    ? 'bg-[#FFF1F3] text-[#C8102E] dark:bg-[#2C171C] dark:text-[#F0F0F3]'
+                    : 'text-stone-600 hover:bg-[#F5F5F5] hover:text-stone-900 dark:hover:bg-[#28282F]'
                 }`}
               >
                 <Icon className="h-4 w-4" />
@@ -80,21 +85,31 @@ export function Navbar() {
 
         {/* Right actions */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface)] text-[#C8102E] transition hover:bg-[#F5F5F5] dark:text-[#F0F0F3] dark:hover:bg-[#2E2E36]"
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+
           {user && (
             <>
-              <span className="hidden rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200 lg:inline-flex">
+              <span className="hidden rounded-full bg-[#FFF1F3]/70 px-2.5 py-1 text-xs font-semibold text-[#C8102E] ring-1 ring-[#C8102E]/30 lg:inline-flex dark:bg-[#2C171C] dark:text-[#F0F0F3]">
                 {user.diet.toUpperCase()} • {user.city}
               </span>
               <button
                 type="button"
                 onClick={openDrawer}
-                className="relative flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-2 text-sm font-semibold text-white transition hover:bg-stone-800"
+                className="relative flex items-center gap-1.5 rounded-xl bg-[#24171B] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#3A2329] dark:bg-[#C8102E] dark:hover:bg-[#A30D26]"
                 aria-label="Open cart"
               >
                 <ShoppingBag className="h-4 w-4" />
                 <span className="hidden sm:inline">Cart</span>
                 {itemCount > 0 && (
-                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-orange-500 px-1 text-xs font-bold text-white">
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#C8102E] px-1 text-xs font-bold text-white">
                     {itemCount}
                   </span>
                 )}
@@ -102,7 +117,7 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="hidden items-center gap-1 rounded-lg px-2.5 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 md:inline-flex"
+                className="hidden items-center gap-1 rounded-lg px-2.5 py-2 text-sm font-medium text-stone-600 hover:bg-[#F5F5F5] hover:text-stone-900 md:inline-flex dark:hover:bg-[#28282F]"
                 title="Log out"
               >
                 <LogOut className="h-4 w-4" />
@@ -114,13 +129,13 @@ export function Navbar() {
             <div className="hidden items-center gap-2 md:flex">
               <Link
                 to="/login"
-                className="rounded-lg px-3.5 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
+                className="rounded-lg px-3.5 py-2 text-sm font-semibold text-stone-700 hover:bg-[#F5F5F5] dark:text-[#F0F0F3] dark:hover:bg-[#28282F]"
               >
                 Log in
               </Link>
               <Link
                 to="/signup"
-                className="rounded-xl bg-orange-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700"
+                className="rounded-xl bg-[#C8102E] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#A30D26] dark:bg-[#C8102E] dark:hover:bg-[#A30D26]"
               >
                 Sign up
               </Link>
@@ -130,7 +145,7 @@ export function Navbar() {
           <button
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="rounded-lg p-2 text-stone-700 hover:bg-stone-100 md:hidden"
+            className="rounded-lg p-2 text-stone-700 hover:bg-[#F5F5F5] md:hidden dark:text-[#F0F0F3] dark:hover:bg-[#28282F]"
             aria-label="Toggle menu"
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -140,14 +155,14 @@ export function Navbar() {
 
       {/* Mobile menu */}
       {mobileOpen && (
-        <div className="border-t border-stone-200 bg-white px-4 py-3 md:hidden">
+        <div className="border-t border-[var(--tg-border)] bg-[var(--tg-surface)] px-4 py-3 md:hidden">
           <div className="flex flex-col gap-1">
             {navItems.map(({ to, label, icon: Icon }) => (
               <Link
                 key={to}
                 to={to}
                 onClick={() => setMobileOpen(false)}
-                className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-stone-700 hover:bg-orange-50 hover:text-orange-700"
+                className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-stone-700 hover:bg-[#FFF1F3]/60 hover:text-[#C8102E] dark:text-[#F0F0F3] dark:hover:bg-[#2E2E36]"
               >
                 <Icon className="h-4 w-4" />
                 {label}
@@ -157,7 +172,7 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-red-600 hover:bg-red-50"
+                className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
               >
                 <LogOut className="h-4 w-4" />
                 Log out ({user.name})
@@ -167,14 +182,14 @@ export function Navbar() {
                 <Link
                   to="/login"
                   onClick={() => setMobileOpen(false)}
-                  className="flex-1 rounded-lg border border-stone-300 py-2 text-center text-sm font-semibold text-stone-800"
+                  className="flex-1 rounded-lg border border-[var(--tg-border-strong)] py-2 text-center text-sm font-semibold text-stone-800 dark:text-[#F0F0F3]"
                 >
                   Log in
                 </Link>
                 <Link
                   to="/signup"
                   onClick={() => setMobileOpen(false)}
-                  className="flex-1 rounded-lg bg-orange-600 py-2 text-center text-sm font-semibold text-white"
+                  className="flex-1 rounded-lg bg-[#C8102E] py-2 text-center text-sm font-semibold text-white dark:bg-[#C8102E]"
                 >
                   Sign up
                 </Link>

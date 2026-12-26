@@ -38,7 +38,7 @@ export function DishCard({ dish, restaurantOpen = true, onAdd, canOrder = true }
   return (
     <div
       className={`flex flex-col rounded-2xl border p-4 transition ${
-        blocked ? 'border-red-200 bg-red-50/40' : 'border-stone-200 bg-white hover:border-orange-200 hover:shadow-sm'
+        blocked ? 'border-red-200 bg-red-50/40' : 'border-stone-200 bg-white hover:border-[#F2CBD2] dark:border-[#3F3F48] hover:shadow-sm'
       }`}
     >
       <div className="flex items-start justify-between gap-3">
@@ -77,7 +77,7 @@ export function DishCard({ dish, restaurantOpen = true, onAdd, canOrder = true }
           {Array.from({ length: 5 }).map((_, idx) => (
             <Flame
               key={idx}
-              className={`h-3 w-3 ${idx < dish.spice_level ? 'fill-orange-500 text-orange-500' : 'text-stone-200'}`}
+              className={`h-3 w-3 ${idx < dish.spice_level ? 'fill-[#C8102E] text-[#C8102E]' : 'text-stone-200 dark:text-[#42424C]'}`}
             />
           ))}
           <span className="ml-1">{dish.spice_level}/5</span>
@@ -123,7 +123,7 @@ export function DishCard({ dish, restaurantOpen = true, onAdd, canOrder = true }
           type="button"
           disabled={adding || !restaurantOpen || blocked}
           onClick={handleAdd}
-          className="mt-3 flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-500"
+          className="mt-3 flex items-center justify-center gap-1.5 rounded-xl bg-[#C8102E] dark:bg-[#C8102E] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#A30D26] dark:hover:bg-[#A30D26] disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-500"
         >
           {adding ? (
             <>

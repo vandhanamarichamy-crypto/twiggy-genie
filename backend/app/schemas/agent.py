@@ -35,6 +35,7 @@ class LatencyBreakdown(BaseModel):
     mcp_tools_ms: float = 0.0
     reply_llm_ms: float = 0.0
     orchestration_ms: float = 0.0
+    db_persist_ms: float = 0.0
     gemini_calls: int = 0
     reply_polish_skipped: bool = True
 
@@ -51,6 +52,9 @@ class ChatResponse(BaseModel):
     cart: dict[str, Any] | None = None
     order_preview: dict[str, Any] | None = None
     order: dict[str, Any] | None = None
+    restaurants: list[dict[str, Any]] = Field(default_factory=list)
+    dishes: list[dict[str, Any]] = Field(default_factory=list)
+    order_options: list[dict[str, Any]] = Field(default_factory=list)
     active_restaurant_id: str | None = None
     awaiting_confirmation: bool = False
     awaiting_high_value_confirmation: bool = False

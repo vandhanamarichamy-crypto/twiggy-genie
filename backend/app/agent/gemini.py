@@ -75,6 +75,7 @@ class IntentClassification(BaseModel):
     city: str | None = None
     cuisine: str | None = None
     restaurant_id: str | None = None
+    restaurant_name: str | None = None
     dish_id: str | None = None
     dish_name: str | None = None
     quantity: int | None = None
@@ -86,6 +87,7 @@ class IntentClassification(BaseModel):
     order_id: str | None = None
     action: str | None = None
     use_last: bool = False
+    use_latest: bool = False
     clarification_question: str | None = None
 
 
@@ -156,7 +158,7 @@ def _get_cached_llm(
                 "model": model,
                 "google_api_key": api_key,
                 "max_retries": 1,
-                "timeout": 25,
+                "timeout": 20,
             }
             if effective_temp is not None:
                 kwargs["temperature"] = effective_temp
@@ -320,8 +322,13 @@ def classify_intent_with_gemini(
             f"Recent: {json.dumps(recent_messages[-4:])}\n"
             f"Message: {json.dumps(user_message)}\n"
             "Rules: Set `query` to null when only cuisine/city/diet are specified; only set `query` "
-            "for a specific restaurant name or dish keyword. For 'less spicy'/'milder'/'make it less spicy' "
-            "set intent='get_menu', max_spice=2, restaurant_id=<active_restaurant_id if present in Memory>. "
+            "for a specific restaurant name or dish keyword (e.g. 'I want to eat chaat' -> intent='get_menu', query='chaat'; "
+            "'I want two plates of pani puri' -> intent='get_menu', query='pani puri', quantity=2). "
+            "For 'track my latest/recent/last order', 'where is my order?', 'has my last order been delivered?' "
+            "set intent='track_order', use_latest=true. For 'track my Chaat Hub order' set intent='track_order', "
+            "restaurant_name='Chaat Hub'. "
+            "For 'less spicy'/'milder'/'make it less spicy' set intent='get_menu', max_spice=2, "
+            "restaurant_id=<active_restaurant_id if present in Memory>. "
             "For 'make it two'/'change it to one': if Memory has `last_dish_id`, set intent='modify_cart', "
             "action='set_quantity', quantity=<int>; if Memory has NO `last_dish_id`, set intent='clarify' "
             "and ask which dish. For 'remove that' set intent='modify_cart', action='remove', use_last=true. "

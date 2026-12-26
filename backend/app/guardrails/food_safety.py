@@ -288,7 +288,11 @@ def validate_dish_for_user(
     if not diet_ok and diet_err:
         reasons.append(diet_err)
 
+    # Enforce strict Vegan diet (veg + excludes dairy & egg; missing allergens fail closed).
     combined_allergens = list(user.allergens or [])
+    if bool((user.food_preferences or {}).get("vegan")) and user.diet == "veg":
+        combined_allergens.extend(["dairy", "egg"])
+        checks["vegan"] = "passed" if (dish.veg_type or "").lower() == "veg" else "blocked"
     if extra_excluded_allergens:
         combined_allergens.extend(extra_excluded_allergens)
 

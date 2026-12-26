@@ -13,6 +13,7 @@ confirmation integrity in Python.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -429,6 +430,222 @@ def get_menu(
     )
 
 
+_FOOD_ALIASES: dict[str, tuple[str, ...]] = {
+    "idly": ("idli",),
+    "idli": ("idly",),
+    "idlies": ("idli",),
+    "idlis": ("idli",),
+    "dosai": ("dosa",),
+    "dhosa": ("dosa",),
+    "dosas": ("dosa",),
+    "panipuri": ("pani puri",),
+    "golgappa": ("pani puri",),
+    "puchka": ("pani puri",),
+    "biriyani": ("biryani",),
+    "briyani": ("biryani",),
+    "biryanis": ("biryani",),
+    "panner": ("paneer",),
+    "sambhar": ("sambar",),
+    "vada": ("wada",),
+    "wada": ("vada",),
+    "vadas": ("vada",),
+    "channa": ("chana", "chole"),
+    "chole": ("chana",),
+    "parotta": ("paratha",),
+    "poori": ("puri",),
+    "puris": ("puri",),
+    "chaats": ("chaat",),
+    "chat": ("chaat",),
+    "prawn": ("prawns",),
+    "prawns": ("prawn",),
+    "noodle": ("noodles",),
+    "momos": ("momo",),
+    "tikka": ("tikka",),
+    "khichadi": ("khichdi",),
+    "upama": ("upma",),
+    "pavbhaji": ("pav bhaji",),
+}
+
+
+def expand_food_query_terms(raw: str | None) -> list[str]:
+    """Expand a user food phrase with common Indian spelling variants (e.g. idly -> idli)."""
+    if not raw or not raw.strip():
+        return []
+    stripped = re.sub(r"[^a-zA-Z0-9\s]", " ", raw.lower())
+    cleaned = " ".join(stripped.split())
+    if not cleaned:
+        return []
+    terms: list[str] = [cleaned]
+    if cleaned in _FOOD_ALIASES:
+        for alt in _FOOD_ALIASES[cleaned]:
+            if alt not in terms:
+                terms.append(alt)
+    # Also check token-level aliases (e.g. "masala idly" -> "masala idli")
+    tokens = cleaned.split()
+    if len(tokens) > 1:
+        replaced_tokens = []
+        changed = False
+        for tok in tokens:
+            if tok in _FOOD_ALIASES:
+                replaced_tokens.append(_FOOD_ALIASES[tok][0])
+                changed = True
+            else:
+                replaced_tokens.append(tok)
+        if changed:
+            phrase = " ".join(replaced_tokens)
+            if phrase not in terms:
+                terms.append(phrase)
+    # Also handle simple trailing plural 's' (e.g. "dosas" -> "dosa")
+    if len(cleaned) > 3 and cleaned.endswith("s") and not cleaned.endswith("ss"):
+        singular = cleaned[:-1]
+        if singular not in terms:
+            terms.append(singular)
+    return terms
+
+
+def search_dishes_with_diagnostics(
+    db: Session,
+    user: User | None = None,
+    query: str | None = None,
+    city: str | None = None,
+    cuisine: str | None = None,
+    veg_type: str | None = None,
+    jain_only: bool = False,
+    exclude_allergens: list[str] | None = None,
+    max_price: float | None = None,
+    max_prep_minutes: int | None = None,
+    min_rating: float | None = None,
+    min_spice: int | None = None,
+    max_spice: int | None = None,
+    open_only: bool = True,
+    max_eta_minutes: int | None = None,
+    safe_only: bool = True,
+    strict_dish_name: bool = True,
+    limit: int = 30,
+) -> dict[str, Any]:
+    """Search dishes across restaurants and report WHY results may be empty.
+
+    Never relaxes dietary, Jain, allergen, or missing-allergen guardrails.
+    """
+    clean_city = _clean_city_or_422(city)
+    clean_diet = _clean_diet_or_422(veg_type)
+    clean_excluded = _clean_allergens_or_422(exclude_allergens)
+    terms = expand_food_query_terms(query)
+
+    base_stmt = select(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id)
+
+    # First check total DB existence for the query terms (ignoring safety/city/open)
+    if terms:
+        name_clauses = [Dish.name.ilike(f"%{t}%") for t in terms]
+        if strict_dish_name:
+            query_clause = or_(*name_clauses)
+        else:
+            cuisine_clauses = [Restaurant.cuisine.ilike(f"%{t}%") for t in terms]
+            query_clause = or_(*name_clauses, *cuisine_clauses)
+        base_stmt = base_stmt.where(query_clause)
+
+    if cuisine and cuisine.strip():
+        base_stmt = base_stmt.where(Restaurant.cuisine.ilike(f"%{cuisine.strip()}%"))
+
+    all_matching_rows = db.execute(
+        base_stmt.order_by(Dish.rating.desc(), Restaurant.rating.desc(), Dish.price.asc())
+    ).all()
+
+    total_db_matches = len(all_matching_rows)
+    open_rows = [row for row in all_matching_rows if row[1].is_open] if open_only else all_matching_rows
+    closed_matches = total_db_matches - len(open_rows) if open_only else 0
+
+    city_rows = (
+        [row for row in open_rows if row[1].city == clean_city]
+        if clean_city
+        else open_rows
+    )
+    city_matches = len(city_rows)
+
+    results: list[DishResponse] = []
+    excluded_by_safety = 0
+    excluded_by_filters = 0
+    safety_reason_flags: set[str] = set()
+
+    for dish, rest in city_rows:
+        # Check explicit numeric/diet query filters first
+        if clean_diet == "jain" and not (dish.veg_type == "veg" and dish.jain_friendly):
+            excluded_by_safety += 1
+            safety_reason_flags.add("Jain requirement")
+            continue
+        if clean_diet == "veg" and dish.veg_type != "veg":
+            excluded_by_safety += 1
+            safety_reason_flags.add("vegetarian diet")
+            continue
+        if clean_diet == "egg" and dish.veg_type not in ("veg", "egg"):
+            excluded_by_safety += 1
+            safety_reason_flags.add("eggetarian diet")
+            continue
+        if jain_only and not (dish.veg_type == "veg" and dish.jain_friendly):
+            excluded_by_safety += 1
+            safety_reason_flags.add("Jain requirement")
+            continue
+
+        item = _dish_response(
+            dish=dish,
+            restaurant=rest,
+            user=user,
+            extra_excluded_allergens=clean_excluded,
+            check_open=open_only,
+        )
+        if safe_only and item.safety is not None and not item.safety.allowed:
+            excluded_by_safety += 1
+            joined = " ".join(item.safety.reasons).lower()
+            if "unknown" in joined or "missing" in joined:
+                safety_reason_flags.add("missing allergen information")
+            elif "allergen" in joined:
+                safety_reason_flags.add("declared allergen restriction")
+            elif "jain" in joined:
+                safety_reason_flags.add("Jain requirement")
+            elif "veg" in joined or "diet" in joined:
+                safety_reason_flags.add("dietary restriction")
+            elif "closed" in joined:
+                safety_reason_flags.add("restaurant closed")
+            else:
+                safety_reason_flags.add("food-safety guardrail")
+            continue
+
+        if max_price is not None and float(dish.price) > float(max_price):
+            excluded_by_filters += 1
+            continue
+        if max_prep_minutes is not None and dish.prep_minutes > int(max_prep_minutes):
+            excluded_by_filters += 1
+            continue
+        if min_rating is not None and dish.rating < float(min_rating):
+            excluded_by_filters += 1
+            continue
+        if min_spice is not None and dish.spice_level < int(min_spice):
+            excluded_by_filters += 1
+            continue
+        if max_spice is not None and dish.spice_level > int(max_spice):
+            excluded_by_filters += 1
+            continue
+        if max_eta_minutes is not None and item.eta and item.eta.eta_minutes > int(max_eta_minutes):
+            excluded_by_filters += 1
+            continue
+
+        results.append(item)
+        if len(results) >= limit:
+            break
+
+    # If still evaluating reason counts when we stopped early, it doesn't matter because len(results) > 0.
+    return {
+        "dishes": results,
+        "matched_terms": terms,
+        "total_db_matches": total_db_matches,
+        "closed_matches": closed_matches,
+        "city_matches": city_matches,
+        "excluded_by_safety": excluded_by_safety,
+        "excluded_by_filters": excluded_by_filters,
+        "excluded_reasons": sorted(safety_reason_flags),
+    }
+
+
 def search_dishes(
     db: Session,
     user: User | None = None,
@@ -448,64 +665,28 @@ def search_dishes(
     safe_only: bool = True,
     limit: int = 30,
 ) -> list[DishResponse]:
-    """Search dishes across restaurants with dietary, allergen, and ETA filtering."""
-    clean_city = _clean_city_or_422(city)
-    clean_diet = _clean_diet_or_422(veg_type)
-    clean_excluded = _clean_allergens_or_422(exclude_allergens)
-
-    stmt = select(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id)
-
-    if open_only:
-        stmt = stmt.where(Restaurant.is_open.is_(True))
-    if clean_city:
-        stmt = stmt.where(Restaurant.city == clean_city)
-    if cuisine and cuisine.strip():
-        stmt = stmt.where(Restaurant.cuisine.ilike(f"%{cuisine.strip()}%"))
-    if query and query.strip():
-        pattern = f"%{query.strip()}%"
-        stmt = stmt.where(
-            or_(Dish.name.ilike(pattern), Restaurant.cuisine.ilike(pattern))
-        )
-    if clean_diet == "jain":
-        stmt = stmt.where(Dish.veg_type == "veg", Dish.jain_friendly.is_(True))
-    elif clean_diet == "veg":
-        stmt = stmt.where(Dish.veg_type == "veg")
-    elif clean_diet == "egg":
-        stmt = stmt.where(Dish.veg_type.in_(["veg", "egg"]))
-    if jain_only:
-        stmt = stmt.where(Dish.veg_type == "veg", Dish.jain_friendly.is_(True))
-    if max_price is not None:
-        stmt = stmt.where(Dish.price <= float(max_price))
-    if max_prep_minutes is not None:
-        stmt = stmt.where(Dish.prep_minutes <= int(max_prep_minutes))
-    if min_rating is not None:
-        stmt = stmt.where(Dish.rating >= float(min_rating))
-    if min_spice is not None:
-        stmt = stmt.where(Dish.spice_level >= int(min_spice))
-    if max_spice is not None:
-        stmt = stmt.where(Dish.spice_level <= int(max_spice))
-
-    stmt = stmt.order_by(Dish.rating.desc(), Restaurant.rating.desc(), Dish.price.asc())
-    rows = db.execute(stmt).all()
-
-    results: list[DishResponse] = []
-    for dish, rest in rows:
-        item = _dish_response(
-            dish=dish,
-            restaurant=rest,
-            user=user,
-            extra_excluded_allergens=clean_excluded,
-            check_open=open_only,
-        )
-        if safe_only and item.safety is not None and not item.safety.allowed:
-            continue
-        if max_eta_minutes is not None and item.eta and item.eta.eta_minutes > int(max_eta_minutes):
-            continue
-        results.append(item)
-        if len(results) >= limit:
-            break
-
-    return results
+    """Search dishes across restaurants with dietary, allergen, alias, and ETA filtering."""
+    diag = search_dishes_with_diagnostics(
+        db=db,
+        user=user,
+        query=query,
+        city=city,
+        cuisine=cuisine,
+        veg_type=veg_type,
+        jain_only=jain_only,
+        exclude_allergens=exclude_allergens,
+        max_price=max_price,
+        max_prep_minutes=max_prep_minutes,
+        min_rating=min_rating,
+        min_spice=min_spice,
+        max_spice=max_spice,
+        open_only=open_only,
+        max_eta_minutes=max_eta_minutes,
+        safe_only=safe_only,
+        strict_dish_name=False,
+        limit=limit,
+    )
+    return diag["dishes"]
 
 
 def recommend_dishes(
@@ -1185,6 +1366,35 @@ def list_orders(db: Session, user: User) -> OrderListResponse:
         .where(Order.user_id == user.id)
         .order_by(Order.placed_at.desc())
     ).all()
+    return OrderListResponse(
+        total=len(orders),
+        orders=[_to_order_response(o) for o in orders],
+    )
+
+
+def find_recent_orders(
+    db: Session,
+    user: User,
+    *,
+    restaurant_query: str | None = None,
+    limit: int = 5,
+) -> OrderListResponse:
+    """
+    Retrieve the authenticated user's most recent orders, optionally filtered
+    by restaurant name (case-insensitive substring match). Strictly isolated
+    to `user.id`.
+    """
+    safe_limit = max(1, min(int(limit), 20))
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.user_id == user.id)
+    )
+    if restaurant_query and restaurant_query.strip():
+        pattern = f"%{restaurant_query.strip()}%"
+        stmt = stmt.where(Order.restaurant_name_snapshot.ilike(pattern))
+    stmt = stmt.order_by(Order.placed_at.desc()).limit(safe_limit)
+    orders = db.scalars(stmt).all()
     return OrderListResponse(
         total=len(orders),
         orders=[_to_order_response(o) for o in orders],

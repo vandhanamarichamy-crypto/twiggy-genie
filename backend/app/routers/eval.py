@@ -37,5 +37,5 @@ def issue_eval_token(
         token=token,
         expires_in=expires_in,
         user_id=user.id,
-        profile=UserProfileResponse.model_validate(user),
+        profile=UserProfileResponse.from_user(user),
     )

@@ -26,14 +26,14 @@ export function AgentTracePanel({
     <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
       <div className="flex items-center justify-between gap-2 border-b border-stone-100 pb-3">
         <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-indigo-600" />
+          <Activity className="h-4 w-4 text-[#C8102E] dark:text-[#FF9AAB]" />
           <h3 className="font-display text-sm font-bold text-stone-900">Agent Activity &amp; Traces</h3>
         </div>
         {engineUsed && (
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
               isGemini
-                ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200'
+                ? 'bg-[#FFF1F3] dark:bg-[#242429] text-[#C8102E] dark:text-[#F0F0F3] ring-1 ring-[#F2CBD2] dark:ring-[#3F3F48]'
                 : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
             }`}
             title={fallbackReason || 'Active reasoning engine'}
@@ -54,7 +54,7 @@ export function AgentTracePanel({
         <div className="mt-3 rounded-xl border border-stone-100 bg-stone-50/90 p-2.5">
           <div className="flex items-center justify-between text-[11px] font-bold text-stone-700">
             <span className="inline-flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5 text-orange-500" />
+              <Clock className="h-3.5 w-3.5 text-[#C8102E]" />
               Latency Breakdown
             </span>
             <span className="font-mono text-stone-900">{fmtMs(latency.total_ms)} total</span>
@@ -66,7 +66,7 @@ export function AgentTracePanel({
             </div>
             <div className="flex justify-between rounded bg-white px-2 py-1 ring-1 ring-stone-200/60">
               <span>MCP Tools</span>
-              <strong className="font-mono text-indigo-700">{fmtMs(latency.mcp_tools_ms)}</strong>
+              <strong className="font-mono text-[#C8102E] dark:text-[#F0F0F3]">{fmtMs(latency.mcp_tools_ms)}</strong>
             </div>
             <div className="flex justify-between rounded bg-white px-2 py-1 ring-1 ring-stone-200/60">
               <span>Orchestration</span>
@@ -82,6 +82,9 @@ export function AgentTracePanel({
           <p className="mt-1.5 text-[10px] text-stone-500">
             Gemini API calls this turn: <strong>{latency.gemini_calls}</strong>
             {latency.reply_polish_skipped ? ' (2nd polish call skipped)' : ''}
+            {typeof latency.db_persist_ms === 'number' && latency.db_persist_ms > 0
+              ? ` • DB save: ${fmtMs(latency.db_persist_ms)}`
+              : ''}
           </p>
         </div>
       )}
@@ -118,7 +121,7 @@ export function AgentTracePanel({
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                           isMcp
-                            ? 'bg-indigo-100 text-indigo-700'
+                            ? 'bg-[#FFF1F3] dark:bg-[#2C171C] text-[#C8102E] dark:text-[#F0F0F3]'
                             : 'bg-stone-200 text-stone-700'
                         }`}
                       >

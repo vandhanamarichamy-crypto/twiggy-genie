@@ -3,24 +3,24 @@ import { Clock, MapPin, ShieldAlert, Star, UtensilsCrossed } from 'lucide-react'
 import type { RestaurantSummary } from '../types/api'
 
 const CUISINE_STYLES: Record<string, string> = {
-  'South Indian': 'from-amber-400 via-orange-400 to-orange-500',
-  'North Indian': 'from-orange-500 via-red-500 to-rose-500',
-  Chinese: 'from-rose-500 via-pink-500 to-amber-500',
-  Biryani: 'from-amber-600 via-orange-500 to-yellow-500',
-  'Street Food': 'from-yellow-400 via-orange-400 to-red-400',
-  Healthy: 'from-emerald-500 via-teal-500 to-lime-500',
-  Desserts: 'from-pink-400 via-rose-400 to-purple-400',
-  Seafood: 'from-sky-500 via-cyan-500 to-teal-500',
+  'South Indian': 'from-[#C8102E] via-[#B91C36] to-[#C8102E]',
+  'North Indian': 'from-[#A30D26] via-[#C8102E] to-[#C8102E]',
+  Chinese: 'from-[#7F0A1D] via-[#A30D26] to-[#B91C36]',
+  Biryani: 'from-[#8E0E24] via-[#A30D26] to-[#DF5A6E]',
+  'Street Food': 'from-[#C8102E] via-[#C8102E] to-[#F49AA8]',
+  Healthy: 'from-emerald-700 via-teal-600 to-[#C8102E]',
+  Desserts: 'from-[#C8102E] via-[#DF5A6E] to-[#C8102E]',
+  Seafood: 'from-[#24171B] via-[#A30D26] to-[#C8102E]',
 }
 
 export function RestaurantCard({ restaurant }: { restaurant: RestaurantSummary }) {
-  const gradient = CUISINE_STYLES[restaurant.cuisine] || 'from-orange-400 to-amber-500'
+  const gradient = CUISINE_STYLES[restaurant.cuisine] || 'from-[#C8102E] to-[#C8102E]'
   const priceMarks = '₹'.repeat(Math.max(1, Math.min(4, restaurant.price_band)))
 
   return (
     <Link
       to={`/restaurants/${restaurant.id}`}
-      className="group flex flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md"
+      className="group flex flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-[#D8CCD0] dark:border-[#3F3F48] hover:shadow-md"
     >
       <div className={`relative flex h-28 items-end bg-gradient-to-br p-4 ${gradient}`}>
         <UtensilsCrossed className="absolute right-4 top-4 h-12 w-12 text-white/25 transition group-hover:scale-110" />
@@ -41,7 +41,7 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantSummary }
       <div className="flex flex-1 flex-col p-4">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="font-display text-base font-bold text-stone-900 group-hover:text-orange-600">
+            <h3 className="font-display text-base font-bold text-stone-900 group-hover:text-[#C8102E] dark:text-[#FF9AAB]">
               {restaurant.name}
             </h3>
             <p className="mt-0.5 flex items-center gap-1 text-xs text-stone-500">
@@ -68,7 +68,7 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantSummary }
 
         <div className="mt-auto flex items-center justify-between border-t border-stone-100 pt-3 text-xs text-stone-500">
           <span className="flex items-center gap-1 font-medium text-stone-700">
-            <Clock className="h-3.5 w-3.5 text-orange-500" />
+            <Clock className="h-3.5 w-3.5 text-[#C8102E]" />
             ~{restaurant.eta.eta_minutes} min
           </span>
           <span className="truncate pl-2 text-[11px]">

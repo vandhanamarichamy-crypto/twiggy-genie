@@ -1,6 +1,7 @@
 // TypeScript definitions matching Twiggy Genie FastAPI Pydantic schemas.
 
 export type DietType = 'veg' | 'nonveg' | 'jain' | 'egg'
+export type DietChoice = DietType | 'vegan'
 
 export const SUPPORTED_CITIES = [
   'Bengaluru',
@@ -32,11 +33,12 @@ export const ALLERGEN_OPTIONS = [
   { value: 'tree_nut', label: 'Tree Nut' },
 ] as const
 
-export const DIET_OPTIONS: { value: DietType; label: string }[] = [
-  { value: 'veg', label: 'Vegetarian' },
-  { value: 'jain', label: 'Jain' },
-  { value: 'egg', label: 'Eggetarian' },
-  { value: 'nonveg', label: 'Non-vegetarian' },
+export const DIET_OPTIONS: { value: DietChoice; label: string; desc?: string }[] = [
+  { value: 'veg', label: 'Vegetarian', desc: 'Plant-based & dairy' },
+  { value: 'vegan', label: 'Vegan', desc: 'Strictly no meat, egg, or dairy' },
+  { value: 'jain', label: 'Jain', desc: 'Jain-friendly vegetarian only' },
+  { value: 'egg', label: 'Eggetarian', desc: 'Vegetarian + eggs' },
+  { value: 'nonveg', label: 'Non-vegetarian', desc: 'All cuisines allowed' },
 ]
 
 export interface UserProfile {
@@ -48,19 +50,45 @@ export interface UserProfile {
   lat: number | null
   lng: number | null
   diet: DietType
+  is_vegan?: boolean
   allergens: string[]
   default_budget: number | null
-  food_preferences: Record<string, unknown>
+  food_preferences: {
+    vegan?: boolean
+    preferred_cuisines?: string[]
+    favorite_dishes?: string[]
+    [key: string]: unknown
+  }
   is_eval_user: boolean
+  email_verified?: boolean
+  onboarding_completed?: boolean
   created_at: string
   updated_at: string
 }
 
 export interface TokenResponse {
   token: string
+  refresh_token?: string | null
   token_type: string
   expires_in: number
   user: UserProfile
+}
+
+export interface SignupResponse {
+  message: string
+  email: string
+  requires_verification: boolean
+  expires_in_seconds: number
+  resend_cooldown_seconds: number
+}
+
+export interface MessageResponse {
+  message: string
+}
+
+export interface EmailProviderStatus {
+  configured: boolean
+  provider: string | null
 }
 
 export interface ETABreakdown {
@@ -253,12 +281,17 @@ export interface GuardrailEventItem {
   detail: string
 }
 
+export interface ChatDishCard extends Dish {
+  suggested_quantity?: number
+}
+
 export interface LatencyBreakdown {
   total_ms: number
   intent_llm_ms: number
   mcp_tools_ms: number
   reply_llm_ms: number
   orchestration_ms: number
+  db_persist_ms?: number
   gemini_calls: number
   reply_polish_skipped: boolean
 }
@@ -275,6 +308,9 @@ export interface ChatResponse {
   cart: CartResponse | null
   order_preview: OrderPreviewResponse | null
   order: OrderResponse | null
+  restaurants?: RestaurantSummary[]
+  dishes?: ChatDishCard[]
+  order_options?: OrderResponse[]
   active_restaurant_id: string | null
   awaiting_confirmation: boolean
   awaiting_high_value_confirmation: boolean
