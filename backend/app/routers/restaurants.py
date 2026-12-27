@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
@@ -195,6 +195,7 @@ def list_dishes(
     summary="Get explainable food recommendations tailored to the user profile",
 )
 def get_recommendations(
+    response: Response,
     q: str | None = Query(default=None),
     city: str | None = Query(default=None),
     cuisine: str | None = Query(default=None),
@@ -210,6 +211,7 @@ def get_recommendations(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> RecommendationListResponse:
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return commerce.recommend_dishes(
         db=db,
         user=current_user,

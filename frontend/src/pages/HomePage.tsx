@@ -16,6 +16,24 @@ export function HomePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const profileCacheKey = [
+    user?.id || '',
+    user?.city || '',
+    user?.diet || '',
+    user?.is_vegan ? 'vegan' : '',
+    [...(user?.allergens || [])].map((a) => a.toLowerCase()).sort().join(','),
+    user?.default_budget ?? '',
+    [...((user?.food_preferences?.preferred_cuisines as string[] | undefined) || [])]
+      .map((c) => c.toLowerCase())
+      .sort()
+      .join(','),
+    [...((user?.food_preferences?.favorite_dishes as string[] | undefined) || [])]
+      .map((d) => d.toLowerCase())
+      .sort()
+      .join(','),
+    user?.updated_at || '',
+  ].join('|')
+
   useEffect(() => {
     let active = true
     async function load() {
@@ -40,7 +58,7 @@ export function HomePage() {
     return () => {
       active = false
     }
-  }, [user?.city, user?.diet, user?.is_vegan, user?.allergens, user?.default_budget])
+  }, [profileCacheKey, user?.city])
 
   const handleAdd = async (dishId: string) => {
     await addItem(dishId, 1)

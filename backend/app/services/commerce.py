@@ -783,6 +783,197 @@ def search_dishes(
     return diag["dishes"]
 
 
+_PORTION_SUFFIX_RE = re.compile(
+    r"\s*\((?:large|regular|small|medium|half|full|combo|family|mini|single|double|special|classic|deluxe|plate|bowl)\)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _base_dish_name(name: str | None) -> str:
+    """Normalize portion-variant suffixes so duplicate dishes share one base key."""
+    cleaned = _PORTION_SUFFIX_RE.sub("", (name or "").strip()).strip().lower()
+    return re.sub(r"\s+", " ", cleaned)
+
+
+def _is_dessert_cuisine(cuisine: str | None) -> bool:
+    return (cuisine or "").strip().lower() == "desserts"
+
+
+def _build_recommendation_explanation(
+    dish_resp: DishResponse,
+    *,
+    applied_diet_label: str,
+    effective_jain: bool,
+    effective_vegan: bool,
+    effective_allergens: list[str],
+    effective_budget: float | None,
+    matched_cuisine: bool,
+    matched_favorite: str | None,
+) -> str:
+    """Build a concise, factual explanation strictly from why this dish was selected."""
+    parts: list[str] = []
+
+    if applied_diet_label == "jain" or effective_jain:
+        if dish_resp.jain_friendly:
+            parts.append("Matches your Jain dietary preference.")
+        else:
+            parts.append("Vegetarian option selected under your dietary rules.")
+    elif applied_diet_label == "vegan" or effective_vegan:
+        if dish_resp.allergen_status == "verified":
+            parts.append("Matches your Vegan preference (no dairy, egg, or honey identified).")
+        else:
+            parts.append("Matches your Vegan dietary filter.")
+    elif applied_diet_label == "veg":
+        parts.append("Matches your Vegetarian preference.")
+    elif applied_diet_label == "egg":
+        if dish_resp.veg_type == "egg":
+            parts.append("Egg-based option allowed under your Eggetarian preference.")
+        else:
+            parts.append("Vegetarian option matching your Eggetarian preference.")
+    else:
+        if dish_resp.veg_type == "nonveg":
+            parts.append("Non-veg dish allowed under your Non-Veg preference.")
+        elif dish_resp.veg_type == "egg":
+            parts.append("Egg-based dish allowed under your Non-Veg preference.")
+        else:
+            parts.append("Vegetarian option included alongside non-veg choices.")
+
+    if matched_favorite:
+        parts.append(f"Matches your favourite dish ({matched_favorite}).")
+    elif matched_cuisine and dish_resp.cuisine:
+        parts.append(f"Fits your {dish_resp.cuisine} cuisine preference.")
+
+    if effective_budget is not None and effective_budget > 0:
+        parts.append(f"Within your ₹{effective_budget:.0f} budget (₹{dish_resp.price:.0f}).")
+    else:
+        parts.append(f"₹{dish_resp.price:.0f} • Rated {dish_resp.rating}/5.")
+
+    # Never claim allergen safety when dish allergen data is missing or uncertain.
+    if effective_allergens and dish_resp.allergen_status == "verified":
+        shown_allergens = effective_allergens
+        if applied_diet_label == "vegan" or effective_vegan:
+            extra_allergens = [a for a in effective_allergens if a not in {"dairy", "egg"}]
+            shown_allergens = extra_allergens
+        if shown_allergens:
+            parts.append(
+                f"No identified {', '.join(shown_allergens)} allergen in the available dish data."
+            )
+
+    return " ".join(parts)
+
+
+def _select_diverse_recommendations(
+    scored: list[RecommendationResponse],
+    *,
+    limit: int,
+    applied_diet_label: str,
+    explicit_dessert_request: bool,
+    has_explicit_query_or_cuisine: bool,
+) -> list[RecommendationResponse]:
+    """
+    Pick up to `limit` safe recommendations with strong restaurant, base-dish,
+    and category diversity — never relaxing food safety or inventing dishes.
+    """
+    if limit <= 0 or not scored:
+        return []
+
+    non_dessert_count = sum(1 for r in scored if not _is_dessert_cuisine(r.dish.cuisine))
+    # Cap desserts when non-dessert safe categories exist and user didn't ask for desserts.
+    max_desserts_pass1 = (
+        limit
+        if explicit_dessert_request
+        else (0 if non_dessert_count >= limit else max(1, limit - non_dessert_count))
+    )
+
+    selected: list[RecommendationResponse] = []
+    selected_ids: set[str] = set()
+    used_restaurants: set[str] = set()
+    used_base_dishes: set[str] = set()
+    used_cuisines: set[str] = set()
+    dessert_selected = 0
+
+    def _try_add(rec: RecommendationResponse, *, unique_rest: bool, unique_base: bool, unique_cuisine: bool, respect_dessert_cap: bool) -> bool:
+        nonlocal dessert_selected
+        if rec.dish.id in selected_ids:
+            return False
+        if unique_rest and rec.dish.restaurant_id in used_restaurants:
+            return False
+        base = _base_dish_name(rec.dish.name)
+        if unique_base and base in used_base_dishes:
+            return False
+        cuisine_key = (rec.dish.cuisine or "").strip().lower()
+        if unique_cuisine and cuisine_key in used_cuisines:
+            return False
+        is_dessert = _is_dessert_cuisine(rec.dish.cuisine)
+        if respect_dessert_cap and is_dessert and dessert_selected >= max_desserts_pass1:
+            return False
+
+        selected.append(rec)
+        selected_ids.add(rec.dish.id)
+        used_restaurants.add(rec.dish.restaurant_id)
+        used_base_dishes.add(base)
+        if cuisine_key:
+            used_cuisines.add(cuisine_key)
+        if is_dessert:
+            dessert_selected += 1
+        return True
+
+    # For Non-Veg profiles (general discovery), surface safe non-veg/egg variety alongside veg dishes.
+    if applied_diet_label == "nonveg" and not has_explicit_query_or_cuisine and limit >= 2:
+        nonveg_target = min(max(1, limit // 2), sum(1 for r in scored if r.dish.veg_type == "nonveg"))
+        added_nonveg = 0
+        for rec in scored:
+            if added_nonveg >= nonveg_target or len(selected) >= limit:
+                break
+            if rec.dish.veg_type == "nonveg":
+                if _try_add(rec, unique_rest=True, unique_base=True, unique_cuisine=True, respect_dessert_cap=True):
+                    added_nonveg += 1
+        if added_nonveg < nonveg_target:
+            for rec in scored:
+                if added_nonveg >= nonveg_target or len(selected) >= limit:
+                    break
+                if rec.dish.veg_type == "nonveg":
+                    if _try_add(rec, unique_rest=True, unique_base=True, unique_cuisine=False, respect_dessert_cap=True):
+                        added_nonveg += 1
+
+    # Pass 1: unique restaurant + unique base dish + unique cuisine + dessert cap
+    for rec in scored:
+        if len(selected) >= limit:
+            break
+        _try_add(rec, unique_rest=True, unique_base=True, unique_cuisine=True, respect_dessert_cap=True)
+
+    # Pass 2: unique restaurant + unique base dish (allow same cuisine, still respect dessert cap)
+    for rec in scored:
+        if len(selected) >= limit:
+            break
+        _try_add(rec, unique_rest=True, unique_base=True, unique_cuisine=False, respect_dessert_cap=True)
+
+    # Pass 3: unique restaurant + unique base dish (allow desserts if few non-desserts remain)
+    for rec in scored:
+        if len(selected) >= limit:
+            break
+        _try_add(rec, unique_rest=True, unique_base=True, unique_cuisine=False, respect_dessert_cap=False)
+
+    # Pass 4: unique base dish (allow repeat restaurant when city has fewer safe restaurants)
+    for rec in scored:
+        if len(selected) >= limit:
+            break
+        _try_add(rec, unique_rest=False, unique_base=True, unique_cuisine=False, respect_dessert_cap=False)
+
+    # Pass 5: honest fallback to remaining safe dishes only
+    for rec in scored:
+        if len(selected) >= limit:
+            break
+        _try_add(rec, unique_rest=False, unique_base=False, unique_cuisine=False, respect_dessert_cap=False)
+
+    # Present the diverse picks in clean score-descending order.
+    selected.sort(
+        key=lambda r: (r.score, r.dish.rating, -r.dish.prep_minutes, r.dish.id),
+        reverse=True,
+    )
+    return selected
+
+
 def recommend_dishes(
     db: Session,
     user: User,
@@ -800,7 +991,8 @@ def recommend_dishes(
     limit: int = 5,
 ) -> RecommendationListResponse:
     """
-    Generate explainable, guardrail-verified food recommendations from real DB rows.
+    Generate explainable, diverse, guardrail-verified food recommendations
+    from real DB rows tailored to the user's actual saved preferences.
     """
     effective_city = _clean_city_or_422(city) if city else user.city
     effective_budget = max_price if max_price is not None else user.default_budget
@@ -817,6 +1009,17 @@ def recommend_dishes(
         extra_excluded_allergens=clean_req_allergens,
     )
 
+    prefs = user.food_preferences or {}
+    raw_pref_cuisines = prefs.get("preferred_cuisines") if isinstance(prefs.get("preferred_cuisines"), list) else []
+    pref_cuisines = {
+        str(c).strip().lower() for c in raw_pref_cuisines if isinstance(c, str) and str(c).strip()
+    }
+    raw_fav_dishes = prefs.get("favorite_dishes") if isinstance(prefs.get("favorite_dishes"), list) else []
+    fav_dishes = [
+        str(f).strip() for f in raw_fav_dishes if isinstance(f, str) and str(f).strip()
+    ]
+
+    # Fetch full safe candidate pool so ranking/diversity never drops main courses behind top-100 desserts.
     candidates = search_dishes(
         db=db,
         user=user,
@@ -834,47 +1037,86 @@ def recommend_dishes(
         open_only=True,
         max_eta_minutes=max_eta_minutes,
         safe_only=True,
-        limit=100,
+        limit=1000,
     )
 
-    scored: list[RecommendationResponse] = []
     applied_diet_label = (
         "jain" if effective_jain else ("vegan" if effective_vegan else user_diet_label)
     )
+    q_lower = (query or "").strip().lower()
+    c_lower = (cuisine or "").strip().lower()
+    explicit_dessert_request = (
+        "dessert" in c_lower
+        or "sweet" in c_lower
+        or any(tok in q_lower for tok in ("dessert", "sweet", "rasmalai", "jamun", "kulfi", "kheer", "custard", "chikki", "halwa"))
+    )
+    has_non_dessert = any(not _is_dessert_cuisine(d.cuisine) for d in candidates)
+    has_explicit_query_or_cuisine = bool(q_lower or c_lower)
+
+    scored: list[RecommendationResponse] = []
     for dish_resp in candidates:
-        # Transparent scoring: dish rating + faster prep + value inside budget.
+        dish_cuisine_lower = (dish_resp.cuisine or "").strip().lower()
+        base_name = _base_dish_name(dish_resp.name)
+        matched_cuisine = dish_cuisine_lower in pref_cuisines
+        matched_favorite: str | None = None
+        for fav in fav_dishes:
+            fav_lower = fav.lower()
+            if fav_lower and (fav_lower in base_name or base_name in fav_lower):
+                matched_favorite = fav
+                break
+
+        # Balanced scoring: quality + actual user preferences + gentle speed/budget tie-breakers.
         rating_score = dish_resp.rating * 2.0
-        speed_score = max(0.0, (35 - dish_resp.prep_minutes) / 15.0)
+        cuisine_bonus = 2.0 if matched_cuisine else 0.0
+        favorite_bonus = 2.5 if matched_favorite else 0.0
+        speed_score = max(0.0, (35 - dish_resp.prep_minutes) / 40.0)
         budget_score = 0.0
         if effective_budget and effective_budget > 0:
-            budget_score = max(0.0, 1.0 - (dish_resp.price / effective_budget))
-        total_score = round(rating_score + speed_score + budget_score, 2)
+            budget_score = max(0.0, 1.0 - (dish_resp.price / effective_budget)) * 0.35
+        dessert_penalty = (
+            -0.9
+            if (_is_dessert_cuisine(dish_resp.cuisine) and has_non_dessert and not explicit_dessert_request)
+            else 0.0
+        )
+        total_score = round(
+            rating_score + cuisine_bonus + favorite_bonus + speed_score + budget_score + dessert_penalty,
+            2,
+        )
 
-        reasons: list[str] = [
-            f"matches your {applied_diet_label} diet",
-            f"from open restaurant {dish_resp.restaurant_name}",
-            f"rated {dish_resp.rating}/5",
-            f"INR {dish_resp.price:.0f}",
-        ]
-        if dish_resp.jain_friendly and effective_jain:
-            reasons.append("Jain-friendly")
-        if effective_vegan:
-            reasons.append("dairy/egg/honey-free")
-        if effective_allergens:
-            reasons.append(f"free from {', '.join(effective_allergens)}")
-        if dish_resp.eta:
-            reasons.append(f"~{dish_resp.eta.eta_minutes} min ETA ({dish_resp.eta.eta_method})")
-
+        explanation = _build_recommendation_explanation(
+            dish_resp,
+            applied_diet_label=applied_diet_label,
+            effective_jain=effective_jain,
+            effective_vegan=effective_vegan,
+            effective_allergens=effective_allergens,
+            effective_budget=effective_budget,
+            matched_cuisine=matched_cuisine,
+            matched_favorite=matched_favorite,
+        )
         scored.append(
             RecommendationResponse(
                 dish=dish_resp,
-                explanation="Recommended because it " + ", ".join(reasons) + ".",
+                explanation=explanation,
                 score=total_score,
             )
         )
 
-    scored.sort(key=lambda r: r.score, reverse=True)
-    top = scored[:limit]
+    scored.sort(
+        key=lambda r: (
+            r.score,
+            r.dish.rating,
+            -r.dish.prep_minutes,
+            r.dish.id,
+        ),
+        reverse=True,
+    )
+    top = _select_diverse_recommendations(
+        scored,
+        limit=limit,
+        applied_diet_label=applied_diet_label,
+        explicit_dessert_request=explicit_dessert_request,
+        has_explicit_query_or_cuisine=has_explicit_query_or_cuisine,
+    )
     return RecommendationListResponse(
         total=len(top),
         profile_applied={
@@ -882,6 +1124,8 @@ def recommend_dishes(
             "allergens": effective_allergens,
             "city": effective_city,
             "budget": effective_budget,
+            "preferred_cuisines": sorted(pref_cuisines),
+            "favorite_dishes": fav_dishes,
         },
         recommendations=top,
     )

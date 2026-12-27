@@ -313,7 +313,10 @@ export const api = {
     max_spice?: number
     jain_only?: boolean
     limit?: number
-  } = {}) => request<RecommendationListResponse>(`/api/recommendations${buildQuery(params)}`),
+  } = {}) =>
+    request<RecommendationListResponse>(`/api/recommendations${buildQuery(params)}`, {
+      cache: 'no-store',
+    }),
 
   // Cart
   getCart: () => request<CartResponse>('/api/cart'),
