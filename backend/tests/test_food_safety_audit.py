@@ -526,7 +526,7 @@ def test_recommendations_metadata_reports_merged_allergens(
     for rec in body["recommendations"]:
         algs = set(rec["dish"]["allergens"] or [])
         assert not (algs & {"gluten", "peanut", "soy"})
-        assert "gluten, peanut, soy" in rec["explanation"]
+        assert "Gluten, Peanut, Soy" in rec["explanation"]
 
     # Vegan user + extra tree_nut exclusion reports dairy, egg, tree_nut
     vegan_headers = _eval_headers(client, diet="vegan", allergens=[], city="Bengaluru")

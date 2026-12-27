@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { AlertTriangle, Clock, Flame, Loader2, Plus, ShieldCheck, Star } from 'lucide-react'
+import { useCart } from '../context/CartContext'
 import type { Dish } from '../types/api'
+import { formatAllergenLabel } from '../utils/allergens'
 
 interface DishCardProps {
   dish: Dish
@@ -10,8 +12,12 @@ interface DishCardProps {
 }
 
 export function DishCard({ dish, restaurantOpen = true, onAdd, canOrder = true }: DishCardProps) {
+  const { cart } = useCart()
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const cartFromOtherRestaurant = Boolean(
+    cart && cart.item_count > 0 && cart.restaurant_id && cart.restaurant_id !== dish.restaurant_id,
+  )
 
   const vegBadge =
     dish.veg_type === 'veg'
@@ -88,7 +94,7 @@ export function DishCard({ dish, restaurantOpen = true, onAdd, canOrder = true }
       <div className="mt-2.5 flex flex-wrap gap-1">
         {dish.allergens === null ? (
           <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900">
-            <AlertTriangle className="h-3 w-3" /> Allergens unknown
+            <AlertTriangle className="h-3 w-3" /> Allergens unknown (verify)
           </span>
         ) : dish.allergens.length > 0 ? (
           dish.allergens.map((a) => (
@@ -96,12 +102,20 @@ export function DishCard({ dish, restaurantOpen = true, onAdd, canOrder = true }
               key={a}
               className="rounded bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600"
             >
-              Contains: {a.replace('_', ' ')}
+              Contains: {formatAllergenLabel(a)}
             </span>
           ))
         ) : (
           <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">
             No listed allergens
+          </span>
+        )}
+        {cartFromOtherRestaurant && !blocked && (
+          <span
+            className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200"
+            title="Dietary check passed, but adding this will ask before replacing your current cart."
+          >
+            Different restaurant
           </span>
         )}
       </div>

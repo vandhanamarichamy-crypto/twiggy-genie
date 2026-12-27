@@ -113,20 +113,20 @@ export function Navbar() {
         </Link>
 
         {/* Desktop navigation */}
-        <nav className="hidden items-center gap-1 md:flex" aria-label="Main navigation">
+        <nav className="hidden items-center gap-0.5 md:flex lg:gap-1" aria-label="Main navigation">
           {navItems.map(({ to, label, icon: Icon }) => {
             const active = location.pathname === to || location.pathname.startsWith(`${to}/`)
             return (
               <Link
                 key={to}
                 to={to}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium transition lg:gap-1.5 lg:px-3 lg:text-sm ${
                   active
                     ? 'bg-[#FFF1F3] text-[#C8102E] dark:bg-[#2C171C] dark:text-[#F0F0F3]'
                     : 'text-stone-600 hover:bg-[#F5F5F5] hover:text-stone-900 dark:hover:bg-[#28282F]'
                 }`}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                 {label}
               </Link>
             )
@@ -134,7 +134,7 @@ export function Navbar() {
         </nav>
 
         {/* Right actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
           <button
             type="button"
             onClick={toggleTheme}
@@ -162,11 +162,11 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={openDrawer}
-                className="relative flex items-center gap-1.5 rounded-xl bg-[#24171B] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#3A2329] dark:bg-[#C8102E] dark:hover:bg-[#A30D26]"
+                className="relative flex shrink-0 items-center gap-1 rounded-xl bg-[#24171B] px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-[#3A2329] lg:gap-1.5 lg:px-3 lg:text-sm dark:bg-[#C8102E] dark:hover:bg-[#A30D26]"
                 aria-label="Open cart"
               >
                 <ShoppingBag className="h-4 w-4" />
-                <span className="hidden sm:inline">Cart</span>
+                <span className="hidden lg:inline">Cart</span>
                 {itemCount > 0 && (
                   <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#C8102E] px-1 text-xs font-bold text-white">
                     {itemCount}

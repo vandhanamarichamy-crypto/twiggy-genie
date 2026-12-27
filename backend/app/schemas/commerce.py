@@ -93,6 +93,10 @@ class RecommendationListResponse(BaseModel):
 class AddToCartRequest(BaseModel):
     dish_id: str = Field(..., min_length=1, max_length=32)
     quantity: int = Field(default=1, ge=1, le=50)
+    replace_cart: bool = Field(
+        default=False,
+        description="When True, atomically clears items from another restaurant after explicit user confirmation.",
+    )
 
 
 class UpdateCartItemRequest(BaseModel):
@@ -162,7 +166,7 @@ class PlaceOrderRequest(BaseModel):
     confirmation_id: str = Field(..., min_length=1, max_length=64)
     extra_confirmation: bool = Field(
         default=False,
-        description="Must be True for orders exceeding INR 2,000.",
+        description="Must be True for orders totaling INR 2,000 or more.",
     )
 
 

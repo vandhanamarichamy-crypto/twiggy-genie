@@ -45,6 +45,7 @@ def add_item(
         user=current_user,
         dish_id=payload.dish_id,
         quantity=payload.quantity,
+        replace_cart=payload.replace_cart,
     )
 
 

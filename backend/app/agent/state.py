@@ -45,6 +45,7 @@ class GenieState(TypedDict, total=False):
     timing_ms: dict[str, float]
     gemini_calls_made: int
     reply_polish_skipped: bool
+    voice_mode: bool
 
     # Final outputs
     assistant_reply: str

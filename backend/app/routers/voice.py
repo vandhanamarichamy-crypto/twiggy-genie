@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 
@@ -66,6 +67,28 @@ def _authenticate_token(token: str) -> tuple[User, Session, Any] | tuple[None, N
         return None, None, None
 
 
+_VOICE_TRANSCRIPT_FIXES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(chaatt|chatt)\b", re.IGNORECASE), "chaat"),
+    (re.compile(r"\b(idly|idle|idlee)\b", re.IGNORECASE), "idli"),
+    (re.compile(r"\b(biriyani|briyani|biriyaani|biriani)\b", re.IGNORECASE), "biryani"),
+    (re.compile(r"\b(dosai|dhosa|dhosai)\b", re.IGNORECASE), "dosa"),
+    (re.compile(r"\b(paani\s+puri|pani\s+poori|golgappa|golgappe|puchka|phuchka)\b", re.IGNORECASE), "pani puri"),
+    (re.compile(r"\b(paneer\s+tika|panir\s+tikka|panner\s+tikka)\b", re.IGNORECASE), "paneer tikka"),
+    (re.compile(r"\b(sambhar|sambarr)\b", re.IGNORECASE), "sambar"),
+    (re.compile(r"\b(bangalore)\b", re.IGNORECASE), "Bengaluru"),
+    (re.compile(r"\b(bombay)\b", re.IGNORECASE), "Mumbai"),
+    (re.compile(r"\b(madras)\b", re.IGNORECASE), "Chennai"),
+]
+
+
+def normalize_voice_transcript(text: str) -> str:
+    """Normalize common speech-to-text transcription errors for Indian dishes & cities."""
+    normalized = (text or "").strip()
+    for pat, repl in _VOICE_TRANSCRIPT_FIXES:
+        normalized = pat.sub(repl, normalized)
+    return normalized
+
+
 def _run_voice_turn_sync(
     *,
     token: str,
@@ -81,11 +104,12 @@ def _run_voice_turn_sync(
         if user.id != user_id:
             raise HTTPException(status_code=403, detail="User mismatch on voice session.")
 
+        clean_message = normalize_voice_transcript(message)
         conv: Conversation = memory.get_or_create_conversation(
             db=db,
             user=user,
             conversation_id=conversation_id,
-            first_message=message,
+            first_message=clean_message,
         )
         recent, context_summary = memory.load_bounded_history(conv)
         memory_state = dict(conv.state_json or {})
@@ -95,10 +119,11 @@ def _run_voice_turn_sync(
             user=user,
             bearer_token=token,
             conversation_id=conv.id,
-            user_message=message,
+            user_message=clean_message,
             recent_messages=recent,
             context_summary=context_summary,
             memory_state=memory_state,
+            voice_mode=True,
         )
 
         reply = result.get("assistant_reply") or "How can I help with your food order?"

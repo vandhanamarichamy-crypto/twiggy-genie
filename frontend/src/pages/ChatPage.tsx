@@ -42,6 +42,7 @@ import type {
   RestaurantSummary,
   ToolTraceItem,
 } from '../types/api'
+import { formatAllergenList } from '../utils/allergens'
 
 interface UiMessage {
   id: string
@@ -336,6 +337,10 @@ export function ChatPage() {
     setError(null)
     try {
       const updated = await addItem(dish.id, qty)
+      if (!updated) {
+        // Restaurant conflict opened ReplaceCartModal; preserve current cart until user confirms.
+        return
+      }
       setAddedDishIds((prev) => ({ ...prev, [dish.id]: true }))
       setMessages((prev) => [
         ...prev,
@@ -419,7 +424,7 @@ export function ChatPage() {
         </aside>
 
         {/* Center: Chat panel */}
-        <section className="flex h-[calc(100vh-8.5rem)] min-h-[560px] flex-col rounded-2xl border border-stone-200 bg-white shadow-sm lg:col-span-5">
+        <section className="flex h-[calc(100dvh-8.5rem)] min-h-[500px] min-w-0 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm lg:col-span-5">
           {/* Header */}
           <div className="flex items-center justify-between gap-2 border-b border-stone-100 px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
@@ -432,7 +437,7 @@ export function ChatPage() {
                 </h1>
                 <p className="truncate text-[11px] text-stone-500">
                   {(user?.is_vegan ? 'VEGAN' : user?.diet || 'veg').toUpperCase()} • {user?.city}
-                  {user?.allergens.length ? ` • No ${user.allergens.join(', ')}` : ''}
+                  {user?.allergens.length ? ` • No ${formatAllergenList(user.allergens)}` : ''}
                 </p>
               </div>
             </div>
@@ -749,7 +754,7 @@ export function ChatPage() {
                                   </p>
                                 ) : d.allergens.length > 0 ? (
                                   <p className="mt-1 truncate text-[9px] text-stone-500">
-                                    Contains: {d.allergens.join(', ')}
+                                    Contains: {formatAllergenList(d.allergens)}
                                   </p>
                                 ) : (
                                   <p className="mt-1 text-[9px] text-emerald-700">
@@ -816,7 +821,7 @@ export function ChatPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200 bg-amber-50 px-4 py-2 text-xs">
               <span className="font-semibold text-amber-900">
                 {awaitingHighValue
-                  ? 'Order > ₹2,000: Confirm a second time to place order'
+                  ? 'Order ≥ ₹2,000: Confirm a second time to place order'
                   : 'Waiting for your explicit confirmation'}
               </span>
               <div className="flex gap-1.5">
@@ -831,7 +836,7 @@ export function ChatPage() {
                   }
                   className="rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-700"
                 >
-                  {awaitingHighValue ? 'Final Confirm (>₹2,000)' : 'Yes, place order'}
+                  {awaitingHighValue ? 'Final Confirm (≥₹2,000)' : 'Yes, place order'}
                 </button>
                 <button
                   type="button"
@@ -860,7 +865,7 @@ export function ChatPage() {
           {/* Input composer (text + editable voice transcript) */}
           <form
             onSubmit={handleSubmit}
-            className="flex items-center gap-2 border-t border-stone-200 p-3"
+            className="flex min-w-0 items-center gap-2 border-t border-stone-200 px-2.5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-3"
           >
             <button
               type="button"
@@ -884,9 +889,9 @@ export function ChatPage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={
-                stt.supported ? 'Type, tap mic, or use Live Voice...' : 'Type your food request...'
+                stt.supported ? 'Ask Genie or tap mic...' : 'Type your food request...'
               }
-              className="h-10 flex-1 rounded-xl border border-stone-300 px-3.5 text-sm outline-none focus:border-[#C8102E] dark:focus:border-[#C8102E] focus:ring-2 focus:ring-[#FFF1F3] dark:focus:ring-[#4A1C26]"
+              className="h-10 min-w-0 flex-1 rounded-xl border border-stone-300 px-3 text-sm outline-none focus:border-[#C8102E] dark:focus:border-[#C8102E] focus:ring-2 focus:ring-[#FFF1F3] dark:focus:ring-[#4A1C26]"
             />
 
             <button

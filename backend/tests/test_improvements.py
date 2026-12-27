@@ -127,7 +127,7 @@ def _place_real_order(
         stmt = (
             select(Dish, Restaurant)
             .join(Restaurant, Dish.restaurant_id == Restaurant.id)
-            .where(Restaurant.is_open.is_(True), Dish.veg_type == "veg")
+            .where(Restaurant.is_open.is_(True), Restaurant.city == "Bengaluru", Dish.veg_type == "veg")
         )
         if restaurant_name_substr:
             stmt = stmt.where(Restaurant.name.ilike(f"%{restaurant_name_substr}%"))

@@ -320,10 +320,10 @@ export const api = {
 
   // Cart
   getCart: () => request<CartResponse>('/api/cart'),
-  addToCart: (dishId: string, quantity = 1) =>
+  addToCart: (dishId: string, quantity = 1, replaceCart = false) =>
     request<CartResponse>('/api/cart/items', {
       method: 'POST',
-      body: JSON.stringify({ dish_id: dishId, quantity }),
+      body: JSON.stringify({ dish_id: dishId, quantity, replace_cart: replaceCart }),
     }),
   updateCartItem: (dishId: string, quantity: number) =>
     request<CartResponse>(`/api/cart/items/${encodeURIComponent(dishId)}`, {

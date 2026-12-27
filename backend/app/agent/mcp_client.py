@@ -81,7 +81,7 @@ def _summarize_tool_output(tool_name: str, data: dict[str, Any]) -> str:
     if tool_name == "preview_order":
         cid = data.get("confirmation_id", "")
         total = data.get("total_amount", 0)
-        hv = " [requires extra >2000 confirmation]" if data.get("requires_extra_confirmation") else ""
+        hv = " [requires extra >=2000 confirmation]" if data.get("requires_extra_confirmation") else ""
         return f"Preview created ({cid}) for INR {total:.2f}{hv}."
     if tool_name == "place_order":
         oid = data.get("id", "")
@@ -412,8 +412,13 @@ def call_dish_search_service(
             "matched_terms": diag["matched_terms"],
             "total_db_matches": diag["total_db_matches"],
             "closed_matches": diag["closed_matches"],
+            "city_closed_matches": diag.get("city_closed_matches", 0),
+            "available_in_cities": diag.get("available_in_cities", []),
             "city_matches": diag["city_matches"],
             "excluded_by_safety": diag["excluded_by_safety"],
+            "missing_allergen_matches": diag.get("missing_allergen_matches", 0),
+            "diet_excluded_matches": diag.get("diet_excluded_matches", 0),
+            "allergen_excluded_matches": diag.get("allergen_excluded_matches", 0),
             "excluded_by_filters": diag["excluded_by_filters"],
             "excluded_by_budget": diag["excluded_by_budget"],
             "budget_rejections": diag["budget_rejections"],
@@ -434,6 +439,85 @@ def call_dish_search_service(
         "duration_ms": elapsed_ms,
         "summary": (
             _summarize_tool_output("search_dishes", data or {})
+            if ok
+            else f"Rejected: {err}"
+        ),
+        "error": None if ok else str(err),
+    }
+    return ok, data, trace
+
+
+def call_recommendations_service(
+    db: Session,
+    user: User,
+    *,
+    city: str | None = None,
+    cuisine: str | None = None,
+    max_price: float | None = None,
+    max_total_budget: float | None = None,
+    existing_cart_subtotal: float = 0.0,
+    max_eta_minutes: int | None = None,
+    min_spice: int | None = None,
+    max_spice: int | None = None,
+    jain_only: bool = False,
+    vegan_only: bool = False,
+    no_onion_garlic: bool = False,
+    exclude_allergens: list[str] | None = None,
+    exclude_dish_terms: list[str] | None = None,
+    limit: int = 4,
+) -> tuple[bool, dict[str, Any] | None, dict[str, Any]]:
+    """Fetch real, verified, dynamic alternatives from `commerce.recommend_dishes()`."""
+    start = time.perf_counter()
+    try:
+        res = commerce.recommend_dishes(
+            db=db,
+            user=user,
+            city=city,
+            cuisine=cuisine,
+            max_price=max_price,
+            max_total_budget=max_total_budget,
+            existing_cart_subtotal=existing_cart_subtotal,
+            max_eta_minutes=max_eta_minutes,
+            min_spice=min_spice,
+            max_spice=max_spice,
+            jain_only=jain_only,
+            vegan_only=vegan_only,
+            no_onion_garlic=no_onion_garlic,
+            exclude_allergens=exclude_allergens,
+            exclude_dish_terms=exclude_dish_terms,
+            limit=limit,
+        )
+        data = res.model_dump(mode="json")
+        ok, err = True, None
+    except HTTPException as exc:
+        ok, data, err = False, None, str(exc.detail)
+    except Exception as exc:
+        ok, data, err = False, None, str(exc)
+
+    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+    trace = {
+        "tool": "recommend_alternatives",
+        "via": "commerce_api",
+        "arguments": sanitize_trace_data(
+            {
+                k: v
+                for k, v in {
+                    "city": city,
+                    "cuisine": cuisine,
+                    "max_price": max_price,
+                    "max_total_budget": max_total_budget,
+                    "min_spice": min_spice,
+                    "max_spice": max_spice,
+                    "exclude_dish_terms": exclude_dish_terms or None,
+                    "limit": limit,
+                }.items()
+                if v is not None
+            }
+        ),
+        "status": "success" if ok else "error",
+        "duration_ms": elapsed_ms,
+        "summary": (
+            f"Found {len((data or {}).get('recommendations', []))} verified alternative(s)."
             if ok
             else f"Rejected: {err}"
         ),

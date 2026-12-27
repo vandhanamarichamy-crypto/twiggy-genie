@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext'
 import { isPublicChromePath } from '../utils/navigation'
 import { CartDrawer } from './CartDrawer'
 import { Navbar } from './Navbar'
+import { ReplaceCartModal } from './ReplaceCartModal'
 
 export function Layout() {
   const { user } = useAuth()
@@ -22,6 +23,7 @@ export function Layout() {
         </div>
       </footer>
       {showCartDrawer && <CartDrawer />}
+      <ReplaceCartModal />
     </div>
   )
 }

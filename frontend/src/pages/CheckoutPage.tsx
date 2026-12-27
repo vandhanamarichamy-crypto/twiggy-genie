@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
 import { api } from '../services/api'
 import { SUPPORTED_CITIES, type OrderPreviewResponse } from '../types/api'
+import { formatDeliveryDestination } from '../utils/allergens'
 
 // Must mirror backend city/locality conflict checks for instant inline feedback
 // (backend remains the single authoritative source of truth).
@@ -101,9 +102,9 @@ export function CheckoutPage() {
     return () => controller.abort()
   }, [cart?.restaurant_id])
 
-  // Invalidate any stale preview when cart contents or destination change.
+  // Invalidate any stale preview when cart items, quantities, totals, or destination change.
   const cartFingerprint = cart
-    ? `${cart.restaurant_id}|${cart.item_count}|${cart.total_amount}`
+    ? `${cart.restaurant_id}|${cart.total_amount}|${cart.items.map((i) => `${i.dish_id}:${i.quantity}`).join(',')}`
     : ''
   useEffect(() => {
     setPreview(null)
@@ -214,7 +215,7 @@ export function CheckoutPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8">
+    <div className="mx-auto max-w-3xl overflow-x-clip px-4 pt-8 pb-[max(2rem,env(safe-area-inset-bottom))]">
       <h1 className="font-display text-2xl font-extrabold text-stone-900">Cart &amp; Safe Checkout</h1>
       <p className="mt-1 text-sm text-stone-500">
         Every order requires a validated destination and expiring confirmation ID before placement.
@@ -231,7 +232,7 @@ export function CheckoutPage() {
 
       <div className="mt-6 grid gap-6 md:grid-cols-2">
         {/* Left: Destination & Items */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="font-display text-sm font-bold text-stone-900">Delivery Destination</h2>
             {restaurantCity && (
@@ -334,7 +335,7 @@ export function CheckoutPage() {
         </div>
 
         {/* Right: Confirmation step */}
-        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="min-w-0 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <h2 className="flex items-center gap-2 font-display text-sm font-bold text-stone-900">
             <ShieldCheck className="h-4 w-4 text-emerald-600" />
             Two-Step Order Confirmation
@@ -359,10 +360,10 @@ export function CheckoutPage() {
                 <CheckCircle2 className="h-4 w-4" />
                 Order Verified &amp; Ready
               </div>
-              <div className="space-y-1 text-stone-700">
-                <p>Confirmation ID: <code className="font-mono font-semibold">{preview.confirmation_id}</code></p>
+              <div className="space-y-1 text-stone-700 break-words">
+                <p>Confirmation ID: <code className="break-all font-mono font-semibold">{preview.confirmation_id}</code></p>
                 <p>{formatReadableEta(preview.eta)}</p>
-                <p>Deliver to: {preview.delivery_address}, {preview.delivery_city}</p>
+                <p>Deliver to: {formatDeliveryDestination(preview.delivery_address, preview.delivery_city)}</p>
                 <p>Expires: {new Date(preview.expires_at).toLocaleTimeString()}</p>
               </div>
 
@@ -376,7 +377,7 @@ export function CheckoutPage() {
                   />
                   <span>
                     <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
-                    I explicitly confirm placing this high-value order exceeding <strong>₹2,000</strong> (Total: ₹{preview.total_amount.toFixed(2)}).
+                    I explicitly confirm placing this high-value order of <strong>₹2,000 or more</strong> (Total: ₹{preview.total_amount.toFixed(2)}).
                   </span>
                 </label>
               )}

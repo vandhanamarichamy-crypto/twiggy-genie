@@ -53,6 +53,11 @@
 }
 
 @layer base {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: var(--tg-bg);
@@ -68,9 +73,13 @@
   a[href] {
     cursor: pointer;
   }
+}
 
-  /* Consistent Deep Charcoal Dark Mode surfaces & contrast (Light mode untouched) */
-  .dark .bg-white {
+/*
+ * Deep Charcoal Dark Mode overrides placed OUTSIDE @layer base so they always
+ * take precedence over Tailwind v4 @layer utilities (Light mode untouched).
+ */
+.dark .bg-white {
     background-color: var(--tg-surface);
   }
   .dark .bg-white\/80,
@@ -252,7 +261,6 @@
   .dark .border-red-200 {
     border-color: rgba(200, 16, 46, 0.34);
   }
-}
 
 /* Voice orb subtle ring animation */
 @keyframes tg-orb-pulse {

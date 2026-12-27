@@ -3,16 +3,29 @@ import { api, ApiError } from '../services/api'
 import type { CartResponse } from '../types/api'
 import { useAuth } from './AuthContext'
 
+export interface PendingCartReplace {
+  dishId: string
+  dishName: string
+  quantity: number
+  currentRestaurant: string
+  newRestaurant: string
+}
+
 interface CartContextValue {
   cart: CartResponse | null
   loading: boolean
   error: string | null
   drawerOpen: boolean
+  pendingReplace: PendingCartReplace | null
+  replacing: boolean
+  replaceError: string | null
   openDrawer: () => void
   closeDrawer: () => void
   refreshCart: () => Promise<void>
   applyCartSnapshot: (snapshot: CartResponse) => void
-  addItem: (dishId: string, quantity?: number) => Promise<CartResponse>
+  addItem: (dishId: string, quantity?: number) => Promise<CartResponse | null>
+  confirmReplace: () => Promise<CartResponse | null>
+  cancelReplace: () => void
   updateItem: (dishId: string, quantity: number) => Promise<CartResponse>
   removeItem: (dishId: string) => Promise<CartResponse>
   clearAll: () => Promise<CartResponse>
@@ -27,6 +40,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [pendingReplace, setPendingReplace] = useState<PendingCartReplace | null>(null)
+  const [replacing, setReplacing] = useState(false)
+  const [replaceError, setReplaceError] = useState<string | null>(null)
 
   const refreshCart = useCallback(async () => {
     if (!token) {
@@ -59,18 +75,59 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setError(null)
   }, [])
 
-  const addItem = useCallback(async (dishId: string, quantity = 1) => {
+  const addItem = useCallback(async (dishId: string, quantity = 1): Promise<CartResponse | null> => {
     setError(null)
     try {
-      const updated = await api.addToCart(dishId, quantity)
+      const updated = await api.addToCart(dishId, quantity, false)
       setCart(updated)
       return updated
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.code === 'RESTAURANT_CONFLICT') {
+        const rawDetail =
+          err.detail && typeof err.detail === 'object'
+            ? (err.detail as { detail?: Record<string, unknown> }).detail
+            : undefined
+        setReplaceError(null)
+        setPendingReplace({
+          dishId: String(rawDetail?.dish_id || dishId),
+          dishName: String(rawDetail?.dish_name || 'this dish'),
+          quantity: Number(rawDetail?.quantity || quantity),
+          currentRestaurant: String(rawDetail?.current_restaurant_name || 'another restaurant'),
+          newRestaurant: String(rawDetail?.new_restaurant_name || 'this restaurant'),
+        })
+        return null
+      }
       const msg = err instanceof ApiError ? err.message : 'Failed to add dish.'
       setError(msg)
       throw err
     }
   }, [])
+
+  const confirmReplace = useCallback(async (): Promise<CartResponse | null> => {
+    if (!pendingReplace) return null
+    setReplacing(true)
+    setReplaceError(null)
+    try {
+      // Atomic server-side replace: old cart is preserved if validation fails.
+      const updated = await api.addToCart(pendingReplace.dishId, pendingReplace.quantity, true)
+      setCart(updated)
+      setPendingReplace(null)
+      setError(null)
+      setDrawerOpen(true)
+      return updated
+    } catch (err) {
+      setReplaceError(err instanceof ApiError ? err.message : 'Could not replace cart.')
+      return null
+    } finally {
+      setReplacing(false)
+    }
+  }, [pendingReplace])
+
+  const cancelReplace = useCallback(() => {
+    if (replacing) return
+    setPendingReplace(null)
+    setReplaceError(null)
+  }, [replacing])
 
   const updateItem = useCallback(async (dishId: string, quantity: number) => {
     setError(null)
@@ -118,11 +175,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         loading,
         error,
         drawerOpen,
+        pendingReplace,
+        replacing,
+        replaceError,
         openDrawer: () => setDrawerOpen(true),
         closeDrawer: () => setDrawerOpen(false),
         refreshCart,
         applyCartSnapshot,
         addItem,
+        confirmReplace,
+        cancelReplace,
         updateItem,
         removeItem,
         clearAll,

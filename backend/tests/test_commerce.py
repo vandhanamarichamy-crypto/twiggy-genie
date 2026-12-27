@@ -122,6 +122,8 @@ def _find_dish(
         stmt = stmt.where(Restaurant.is_open.is_(is_open))
         if restaurant_id:
             stmt = stmt.where(Restaurant.id == restaurant_id)
+        elif is_open:
+            stmt = stmt.where(Restaurant.city == "Bengaluru")
         if veg_type:
             stmt = stmt.where(Dish.veg_type == veg_type)
         if jain_friendly is not None:

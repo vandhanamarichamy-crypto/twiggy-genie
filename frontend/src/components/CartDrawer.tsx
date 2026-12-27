@@ -191,7 +191,7 @@ export function CartDrawer() {
         </div>
 
         {cart && cart.items.length > 0 && (
-          <div className="border-t border-stone-200 bg-stone-50 px-5 py-4">
+          <div className="border-t border-stone-200 bg-stone-50 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <div className="space-y-1.5 text-sm">
               <div className="flex justify-between text-stone-600">
                 <span>Subtotal</span>
@@ -209,7 +209,7 @@ export function CartDrawer() {
 
             {cart.requires_high_value_confirmation && (
               <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200">
-                Total exceeds ₹2,000 — extra confirmation required at checkout.
+                Total is ₹2,000 or more — extra confirmation required at checkout.
               </p>
             )}
 

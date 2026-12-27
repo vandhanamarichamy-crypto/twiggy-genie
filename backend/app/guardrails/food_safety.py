@@ -13,7 +13,7 @@ Covers:
    (e.g., seafood/meat/egg/onion/garlic/dairy/honey contradicting labels)
 5. Closed restaurant blocking
 6. Prompt-injection detection & safe wrapping of untrusted dataset text
-7. High-value order (> INR 2,000) extra-confirmation enforcement
+7. High-value order (>= INR 2,000) extra-confirmation enforcement
 8. Deterministic cart hashing for tamper-proof order confirmation
 """
 
@@ -675,8 +675,8 @@ def restaurant_has_safe_dish(
 
 
 def requires_high_value_confirmation(total_amount: float) -> bool:
-    """Orders strictly exceeding INR 2,000 require additional explicit confirmation."""
-    return round(float(total_amount), 2) > float(settings.high_value_order_threshold_inr)
+    """Orders of INR 2,000 or more require additional explicit confirmation."""
+    return round(float(total_amount), 2) >= float(settings.high_value_order_threshold_inr)
 
 
 def compute_cart_hash(

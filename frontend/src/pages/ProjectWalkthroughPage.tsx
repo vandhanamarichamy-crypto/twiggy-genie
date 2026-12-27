@@ -46,7 +46,7 @@ const MCP_TOOLS = [
   {
     name: 'preview_order',
     purpose: 'Generate an expiring confirmation ID bound to a SHA-256 hash of the cart.',
-    safety: 'Never places an order; flags totals > ₹2,000 for 2nd confirmation.',
+    safety: 'Never places an order; flags totals ≥ ₹2,000 for 2nd confirmation.',
   },
   {
     name: 'place_order',
@@ -83,7 +83,7 @@ const LANGGRAPH_NODES = [
   { name: 'understand_intent', detail: 'Gemini 3.5 Flash Lite JSON schema classification (+ deterministic fallback).' },
   { name: 'execute_tools', detail: 'Calls real MCP tools (parallel get_menu when needed) & recent-order lookup.' },
   { name: 'preview_node', detail: 'Calls MCP preview_order; stores expiring confirmation ID in memory.' },
-  { name: 'confirm_node', detail: 'Requires explicit consent (double confirmation for totals > ₹2,000).' },
+  { name: 'confirm_node', detail: 'Requires explicit consent (double confirmation for totals ≥ ₹2,000).' },
   { name: 'guardrail_audit', detail: 'Records safety checks, sanitized injections & declined confirmations.' },
   { name: 'respond', detail: 'Builds grounded response + interactive restaurant/dish/order cards.' },
 ] as const
@@ -386,7 +386,7 @@ export function ProjectWalkthroughPage() {
             {
               icon: Lock,
               title: 'Tamper-Proof Confirmation',
-              text: 'preview_order creates an expiring, single-use confirmation ID tied to a SHA-256 hash of the cart. Totals exceeding ₹2,000 require a second explicit confirmation.',
+              text: 'preview_order creates an expiring, single-use confirmation ID tied to a SHA-256 hash of the cart. Totals of ₹2,000 or more require a second explicit confirmation.',
             },
           ].map(({ icon: Icon, title, text }) => (
             <div

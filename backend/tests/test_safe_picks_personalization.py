@@ -180,7 +180,8 @@ def test_allergen_explanation_is_honest_and_city_specific(client: TestClient) ->
         assert r["dish"]["price"] <= 450
         assert r["dish"]["allergen_status"] == "verified"
         assert "peanut" not in (r["dish"]["allergens"] or [])
-        assert "no identified peanut allergen in the available dish data" in r["explanation"].lower()
+        assert "no listed peanut allergen in available dish data" in r["explanation"].lower()
+        assert "cross-contamination not tracked" in r["explanation"].lower()
 
 
 def test_profile_updates_refresh_recommendations_immediately(client: TestClient) -> None:

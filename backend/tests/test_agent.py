@@ -120,6 +120,8 @@ def _find_dish(
         stmt = stmt.where(Restaurant.is_open.is_(True), Dish.veg_type == veg_type)
         if restaurant_id:
             stmt = stmt.where(Restaurant.id == restaurant_id)
+        else:
+            stmt = stmt.where(Restaurant.city == "Bengaluru")
         if min_price is not None:
             stmt = stmt.where(Dish.price >= min_price)
         for dish, _rest in db.execute(stmt).all():

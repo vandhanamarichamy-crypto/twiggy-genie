@@ -119,7 +119,7 @@ const STEP_VISUALS: StepVisualMeta[] = [
     image: onboardSpices,
     alt: 'Steaming saffron biryani and creamy paneer tikka bowls',
     eyebrow: 'Step 6 of 7 • Budget',
-    caption: 'Orders above ₹2,000 always ask for extra explicit confirmation.',
+    caption: 'Orders of ₹2,000 or more always ask for extra explicit confirmation.',
     icon: Wallet,
   },
   {

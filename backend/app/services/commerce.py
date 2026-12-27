@@ -614,8 +614,21 @@ _FOOD_ALIASES: dict[str, tuple[str, ...]] = {
     "poori": ("puri",),
     "puris": ("puri",),
     "pooris": ("puri",),
-    "chaats": ("chaat",),
-    "chat": ("chaat",),
+    "chaats": ("chaat", "pani puri", "bhel puri", "dabeli", "pav bhaji", "vada pav"),
+    "chaat": ("pani puri", "bhel puri", "dabeli", "pav bhaji", "vada pav"),
+    "chaatt": ("chaat", "pani puri", "bhel puri", "dabeli", "pav bhaji", "vada pav"),
+    "chatt": ("chaat", "pani puri", "bhel puri", "dabeli", "pav bhaji", "vada pav"),
+    "chat": ("chaat", "pani puri", "bhel puri", "dabeli", "pav bhaji", "vada pav"),
+    "dhosai": ("dosa",),
+    "masaladosai": ("masala dosa",),
+    "paanipuri": ("pani puri",),
+    "panipoori": ("pani puri",),
+    "biriyaani": ("biryani",),
+    "biriani": ("biryani",),
+    "paneertika": ("paneer tikka",),
+    "panirtikka": ("paneer tikka",),
+    "pannertikka": ("paneer tikka",),
+    "dabelis": ("dabeli",),
     "prawn": ("prawns",),
     "prawns": ("prawn",),
     "jhinga": ("prawn",),
@@ -658,20 +671,31 @@ def expand_food_query_terms(raw: str | None) -> list[str]:
             if alt not in terms:
                 terms.append(alt)
     # Also expand multi-word phrases token-by-token (e.g. "idly sambhar" -> "idli sambar")
+    # Use only single-word primary spelling alias so multi-word queries don't over-expand.
     tokens = cleaned.split()
     if len(tokens) > 1:
         replaced_tokens = []
         changed = False
         for tok in tokens:
             if tok in _FOOD_ALIASES:
-                replaced_tokens.append(_FOOD_ALIASES[tok][0])
-                changed = True
+                primary = _FOOD_ALIASES[tok][0]
+                if " " not in primary:
+                    replaced_tokens.append(primary)
+                    changed = True
+                else:
+                    replaced_tokens.append(tok)
             else:
                 replaced_tokens.append(tok)
         if changed:
             phrase = " ".join(replaced_tokens)
             if phrase not in terms:
                 terms.append(phrase)
+        # Also normalize common STT multi-word typo forms joined without spaces (e.g. "paani puri" -> "pani puri")
+        joined = "".join(tokens)
+        if joined in _FOOD_ALIASES:
+            for alt in _FOOD_ALIASES[joined]:
+                if alt not in terms:
+                    terms.append(alt)
     # Simple plural -> singular normalization (also expanding alias of singular form)
     if len(cleaned) > 3 and cleaned.endswith("s") and not cleaned.endswith("ss"):
         singular = cleaned[:-1]
@@ -744,6 +768,17 @@ def search_dishes_with_diagnostics(
     open_rows = [row for row in all_matching_rows if row[1].is_open] if open_only else all_matching_rows
     closed_matches = total_db_matches - len(open_rows) if open_only else 0
 
+    # Track accurate city-specific closed counts & other cities where open kitchens carry this dish.
+    city_all_rows = (
+        [row for row in all_matching_rows if row[1].city == clean_city]
+        if clean_city
+        else all_matching_rows
+    )
+    city_closed_matches = sum(1 for _d, r in city_all_rows if not r.is_open) if open_only else 0
+    available_in_cities = sorted(
+        {r.city for _d, r in open_rows if not clean_city or r.city != clean_city}
+    )
+
     city_rows = (
         [row for row in open_rows if row[1].city == clean_city]
         if clean_city
@@ -751,8 +786,26 @@ def search_dishes_with_diagnostics(
     )
     city_matches = len(city_rows)
 
+    # Prefer exact-query-term matches ahead of synonym/category-expanded matches.
+    if terms and len(terms) > 1:
+        primary_terms = [terms[0]]
+        if terms[0] in _FOOD_ALIASES and _FOOD_ALIASES[terms[0]][0] in {"chaat", "idli", "dosa", "biryani", "pani puri", "paneer", "sambar", "vada", "chole", "paratha", "puri", "prawns", "noodles", "momo", "khichdi"}:
+            primary_terms.append(_FOOD_ALIASES[terms[0]][0])
+
+        def _match_rank(row: tuple[Dish, Restaurant]) -> int:
+            name_l = row[0].name.lower()
+            for idx, pt in enumerate(primary_terms):
+                if pt in name_l:
+                    return idx
+            return len(primary_terms) + 1
+
+        city_rows.sort(key=lambda r: (_match_rank(r), -r[0].rating, -r[1].rating, r[0].price))
+
     results: list[DishResponse] = []
     excluded_by_safety = 0
+    missing_allergen_matches = 0
+    diet_excluded_matches = 0
+    allergen_excluded_matches = 0
     excluded_by_filters = 0
     excluded_by_budget = 0
     budget_rejections: list[dict[str, Any]] = []
@@ -774,14 +827,19 @@ def search_dishes_with_diagnostics(
             excluded_by_safety += 1
             joined = " ".join(item.safety.reasons).lower()
             if "unknown" in joined or "missing" in joined or "malformed" in joined:
+                missing_allergen_matches += 1
                 safety_reason_flags.add("missing/malformed allergen information")
             elif "dairy" in joined or "honey" in joined or "vegan" in joined:
+                diet_excluded_matches += 1
                 safety_reason_flags.add("vegan requirement")
             elif "allergen" in joined:
+                allergen_excluded_matches += 1
                 safety_reason_flags.add("declared allergen restriction")
             elif "jain" in joined or "onion" in joined or "garlic" in joined or "root vegetable" in joined:
+                diet_excluded_matches += 1
                 safety_reason_flags.add("Jain / no-onion-garlic requirement")
             elif "seafood" in joined or "meat" in joined or "veg" in joined or "diet" in joined:
+                diet_excluded_matches += 1
                 safety_reason_flags.add("dietary restriction")
             elif "closed" in joined:
                 safety_reason_flags.add("restaurant closed")
@@ -839,8 +897,13 @@ def search_dishes_with_diagnostics(
         "matched_terms": terms,
         "total_db_matches": total_db_matches,
         "closed_matches": closed_matches,
+        "city_closed_matches": city_closed_matches,
+        "available_in_cities": available_in_cities,
         "city_matches": city_matches,
         "excluded_by_safety": excluded_by_safety,
+        "missing_allergen_matches": missing_allergen_matches,
+        "diet_excluded_matches": diet_excluded_matches,
+        "allergen_excluded_matches": allergen_excluded_matches,
         "excluded_by_filters": excluded_by_filters,
         "excluded_by_budget": excluded_by_budget,
         "budget_rejections": budget_rejections,
@@ -911,6 +974,22 @@ def _is_dessert_cuisine(cuisine: str | None) -> bool:
     return (cuisine or "").strip().lower() == "desserts"
 
 
+_READABLE_ALLERGEN_LABELS: dict[str, str] = {
+    "dairy": "Dairy",
+    "egg": "Egg",
+    "gluten": "Gluten",
+    "peanut": "Peanut",
+    "shellfish": "Shellfish",
+    "soy": "Soy",
+    "tree_nut": "Tree Nuts",
+}
+
+
+def format_allergen_label(allergen: str) -> str:
+    key = (allergen or "").strip().lower()
+    return _READABLE_ALLERGEN_LABELS.get(key, key.replace("_", " ").title())
+
+
 def _build_recommendation_explanation(
     dish_resp: DishResponse,
     *,
@@ -975,15 +1054,16 @@ def _build_recommendation_explanation(
     else:
         parts.append(f"₹{dish_resp.price:.0f} • Rated {dish_resp.rating}/5.")
 
-    # Never claim allergen safety when dish allergen data is missing or uncertain.
+    # Never claim allergen-free or guarantee safety when ingredient/cross-contamination info is incomplete.
     if effective_allergens and dish_resp.allergen_status == "verified":
         shown_allergens = effective_allergens
         if applied_diet_label == "vegan" or effective_vegan:
             extra_allergens = [a for a in effective_allergens if a not in {"dairy", "egg"}]
             shown_allergens = extra_allergens
         if shown_allergens:
+            readable = ", ".join(format_allergen_label(a) for a in shown_allergens)
             parts.append(
-                f"No identified {', '.join(shown_allergens)} allergen in the available dish data."
+                f"No listed {readable} allergen in available dish data (cross-contamination not tracked)."
             )
 
     return " ".join(parts)
@@ -1093,11 +1173,32 @@ def _select_diverse_recommendations(
             break
         _try_add(rec, unique_rest=False, unique_base=False, unique_cuisine=False, respect_dessert_cap=False)
 
-    # Present the diverse picks in clean score-descending order.
+    # Present the diverse picks in clean score-descending order, ensuring each diet
+    # profile surfaces its strongest representative dish first instead of always leading
+    # with the exact same street-food snack across Non-Veg / Veg / Vegan.
     selected.sort(
         key=lambda r: (r.score, r.dish.rating, -r.dish.prep_minutes, r.dish.id),
         reverse=True,
     )
+    if not has_explicit_query_or_cuisine and len(selected) >= 2:
+        if applied_diet_label == "nonveg":
+            first_nv = next((i for i, r in enumerate(selected) if r.dish.veg_type == "nonveg"), None)
+            if first_nv is not None and first_nv > 0:
+                selected.insert(0, selected.pop(first_nv))
+        elif applied_diet_label == "vegan":
+            first_main = next(
+                (i for i, r in enumerate(selected) if (r.dish.cuisine or "").lower() in {"south indian", "healthy", "north indian"}),
+                None,
+            )
+            if first_main is not None and first_main > 0:
+                selected.insert(0, selected.pop(first_main))
+        elif applied_diet_label == "veg":
+            first_veg_main = next(
+                (i for i, r in enumerate(selected) if (r.dish.cuisine or "").lower() in {"north indian", "south indian", "biryani"}),
+                None,
+            )
+            if first_veg_main is not None and first_veg_main > 0:
+                selected.insert(0, selected.pop(first_veg_main))
     return selected
 
 
@@ -1108,6 +1209,8 @@ def recommend_dishes(
     city: str | None = None,
     cuisine: str | None = None,
     max_price: float | None = None,
+    max_total_budget: float | None = None,
+    existing_cart_subtotal: float = 0.0,
     max_eta_minutes: int | None = None,
     min_spice: int | None = None,
     max_spice: int | None = None,
@@ -1115,6 +1218,7 @@ def recommend_dishes(
     vegan_only: bool = False,
     no_onion_garlic: bool = False,
     exclude_allergens: list[str] | None = None,
+    exclude_dish_terms: list[str] | None = None,
     limit: int = 5,
 ) -> RecommendationListResponse:
     """
@@ -1147,7 +1251,7 @@ def recommend_dishes(
     ]
 
     # Fetch full safe candidate pool so ranking/diversity never drops main courses behind top-100 desserts.
-    candidates = search_dishes(
+    diag = search_dishes_with_diagnostics(
         db=db,
         user=user,
         query=query,
@@ -1158,14 +1262,36 @@ def recommend_dishes(
         vegan_only=effective_vegan,
         no_onion_garlic=no_onion_garlic,
         exclude_allergens=clean_req_allergens,
-        max_price=effective_budget,
+        max_price=None if max_total_budget is not None else effective_budget,
+        max_total_budget=max_total_budget,
+        existing_cart_subtotal=existing_cart_subtotal,
         min_spice=min_spice,
         max_spice=max_spice,
         open_only=True,
         max_eta_minutes=max_eta_minutes,
         safe_only=True,
+        strict_dish_name=False,
         limit=1000,
     )
+    candidates = diag["dishes"]
+
+    # Never recommend a dish that was just rejected or explicitly excluded (e.g. "show me more").
+    if exclude_dish_terms:
+        excl_norm = [
+            re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", t.lower())).strip()
+            for t in exclude_dish_terms
+            if t and str(t).strip()
+        ]
+        excl_norm = [t for t in excl_norm if t]
+        if excl_norm:
+            candidates = [
+                d
+                for d in candidates
+                if not any(
+                    et in _base_dish_name(d.name) or _base_dish_name(d.name) in et
+                    for et in excl_norm
+                )
+            ]
 
     applied_diet_label = (
         "jain" if effective_jain else ("vegan" if effective_vegan else user_diet_label)
@@ -1357,8 +1483,20 @@ def view_cart(db: Session, user: User) -> CartResponse:
     return _build_cart_response(db, cart, user)
 
 
-def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> CartResponse:
-    """Validate guardrails and add a dish to the authenticated user's cart."""
+def add_to_cart(
+    db: Session,
+    user: User,
+    dish_id: str,
+    quantity: int = 1,
+    replace_cart: bool = False,
+) -> CartResponse:
+    """Validate guardrails and add a dish to the authenticated user's cart.
+
+    Enforces single-restaurant cart integrity without exposing internal
+    restaurant IDs in user-facing error messages. When `replace_cart=True`,
+    clears the previous restaurant's items atomically only AFTER the new dish
+    passes every open-restaurant, dietary, and allergen guardrail.
+    """
     if quantity < 1 or quantity > 50:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1377,7 +1515,7 @@ def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> Car
     if restaurant is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Restaurant for dish '{dish_id}' not found.",
+            detail="Restaurant for this dish was not found.",
         )
 
     safety = validate_dish_for_user(
@@ -1400,14 +1538,28 @@ def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> Car
             select(func.count(CartItem.id)).where(CartItem.cart_id == cart.id)
         )
         if existing_items and existing_items > 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"Your cart currently contains items from restaurant "
-                    f"'{cart.restaurant_id}'. Clear your cart before adding dishes "
-                    f"from '{restaurant.name}' ({restaurant.id})."
-                ),
-            )
+            if not replace_cart:
+                current_rest = db.get(Restaurant, cart.restaurant_id)
+                current_rest_name = current_rest.name if current_rest else "another restaurant"
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "RESTAURANT_CONFLICT",
+                        "message": (
+                            f"Your cart contains items from {current_rest_name}. "
+                            f"Clear your cart before adding {dish.name} from {restaurant.name}."
+                        ),
+                        "current_restaurant_name": current_rest_name,
+                        "new_restaurant_name": restaurant.name,
+                        "dish_id": dish.id,
+                        "dish_name": dish.name,
+                        "quantity": quantity,
+                    },
+                )
+            # Atomic replace: only executed after the new dish passed all validations above!
+            for old_item in db.scalars(select(CartItem).where(CartItem.cart_id == cart.id)).all():
+                db.delete(old_item)
+            db.flush()
 
     cart.restaurant_id = restaurant.id
     existing_item = db.scalar(
@@ -1744,8 +1896,8 @@ def preview_order(
     expires_at = utc_now() + timedelta(minutes=settings.confirmation_expire_minutes)
     high_value = requires_high_value_confirmation(cart_resp.total_amount)
     extra_msg = (
-        f"Order total (INR {cart_resp.total_amount:.2f}) exceeds INR "
-        f"{int(settings.high_value_order_threshold_inr)}. "
+        f"Order total (INR {cart_resp.total_amount:.2f}) is INR "
+        f"{int(settings.high_value_order_threshold_inr)} or more. "
         "Please provide explicit extra confirmation to place this order."
         if high_value
         else None
@@ -1927,8 +2079,8 @@ def place_order(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                f"Order total (INR {conf.total_amount:.2f}) exceeds INR "
-                f"{int(settings.high_value_order_threshold_inr)}. "
+                f"Order total (INR {conf.total_amount:.2f}) is INR "
+                f"{int(settings.high_value_order_threshold_inr)} or more. "
                 "Explicit extra confirmation (extra_confirmation=true) is required."
             ),
         )

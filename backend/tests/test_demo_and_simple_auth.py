@@ -298,7 +298,7 @@ def test_demo_account_login_commerce_and_strict_isolation(
         rows = db.execute(
             select(Dish, Restaurant)
             .join(Restaurant, Dish.restaurant_id == Restaurant.id)
-            .where(Restaurant.is_open.is_(True), Dish.veg_type == "veg")
+            .where(Restaurant.is_open.is_(True), Restaurant.city == "Bengaluru", Dish.veg_type == "veg")
         ).all()
         safe_dish = next(
             d
@@ -408,7 +408,7 @@ def test_structured_delivery_address_and_vegan_guardrail(
         dairy_dish = db.execute(
             select(Dish)
             .join(Restaurant, Dish.restaurant_id == Restaurant.id)
-            .where(Restaurant.is_open.is_(True), Dish.veg_type == "veg")
+            .where(Restaurant.is_open.is_(True), Restaurant.city == "Bengaluru", Dish.veg_type == "veg")
         ).scalars().all()
         target = next(d for d in dairy_dish if d.allergens and "dairy" in d.allergens)
 

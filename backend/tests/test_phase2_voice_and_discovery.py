@@ -172,7 +172,9 @@ def test_unknown_dish_returns_no_unrelated_restaurants(
 
     assert body["dishes"] == []
     assert body["restaurants"] == [], f"Unrelated restaurants leaked: {body['restaurants']}"
-    assert "3,000-dish database" in body["reply"] or "couldn't find any dish" in body["reply"].lower()
+    assert "database" not in body["reply"].lower()
+    assert "dataset" not in body["reply"].lower()
+    assert "couldn't find" in body["reply"].lower() and "pizza" in body["reply"].lower()
 
 
 def test_safety_excluded_dish_returns_no_unrelated_restaurants_and_explains_reason(
@@ -186,7 +188,8 @@ def test_safety_excluded_dish_returns_no_unrelated_restaurants_and_explains_reas
 
     assert body["dishes"] == []
     assert body["restaurants"] == [], f"Unrelated restaurants leaked: {body['restaurants']}"
-    assert "safety filters" in body["reply"].lower() or "excluded" in body["reply"].lower()
+    assert "shellfish" in body["reply"].lower()
+    assert any(w in body["reply"].lower() for w in ("avoiding", "skipped", "allergen", "excluded"))
     assert any(g["status"] == "blocked" for g in body["guardrail_events"])
 
 

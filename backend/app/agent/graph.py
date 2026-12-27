@@ -35,6 +35,7 @@ from app.agent.mcp_client import (
     call_cart_edit_service,
     call_dish_search_service,
     call_recent_orders_service,
+    call_recommendations_service,
 )
 from app.agent.state import GenieState
 from app.guardrails.food_safety import (
@@ -44,7 +45,12 @@ from app.guardrails.food_safety import (
 )
 from app.models import User
 from app.schemas.auth import ALLERGEN_ALIASES, CITY_CANONICAL_MAP
-from app.services.commerce import calculate_payable_total, expand_food_query_terms
+from app.services.commerce import (
+    _base_dish_name,
+    calculate_payable_total,
+    expand_food_query_terms,
+    format_allergen_label,
+)
 
 _CUISINES = [
     "South Indian",
@@ -448,6 +454,72 @@ def _extract_dietary_and_allergen_constraints(text: str) -> tuple[dict[str, Any]
     return constraints, cleaned
 
 
+_ORDINAL_MAP: dict[str, int] = {
+    "first": 0,
+    "1st": 0,
+    "second": 1,
+    "2nd": 1,
+    "third": 2,
+    "3rd": 2,
+    "fourth": 3,
+    "4th": 3,
+    "fifth": 4,
+    "5th": 4,
+    "sixth": 5,
+    "6th": 5,
+    "last": -1,
+}
+
+
+def _extract_ordinal_index(text: str) -> int | None:
+    lower = text.lower()
+    m = re.search(r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|last)\s+(?:one|dish|item|option)?\b", lower)
+    if m:
+        return _ORDINAL_MAP.get(m.group(1))
+    return None
+
+
+def _extract_category_intent_params(text: str) -> dict[str, Any] | None:
+    """Map natural category/mood food requests to real menu metadata filters."""
+    lower = text.lower().strip()
+    if any(p in lower for p in ("show me more", "what else", "more options", "other options", "different options", "suggest something else", "instead of that")):
+        return {"_wants_more": True}
+    if any(p in lower for p in ("healthy breakfast", "light breakfast")):
+        return {"cuisine": "Healthy", "max_spice": 2, "_is_category": True}
+    if any(p in lower for p in ("affordable snack", "cheap snack", "budget snack")):
+        return {"cuisine": "Street Food", "max_price": 200.0, "budget_scope": "dish", "_is_category": True}
+    if "street food" in lower:
+        return {"cuisine": "Street Food", "_is_category": True}
+    if any(p in lower for p in ("what is available right now", "what's available right now", "whats available right now", "available right now", "i am hungry", "i'm hungry", "im hungry")):
+        return {"_is_category": True, "_open_picks": True}
+    if any(p in lower for p in ("something light", "light meal", "light food", "light lunch", "light dinner")):
+        return {"max_spice": 2, "_is_category": True}
+    if any(p in lower for p in ("something spicy", "spicy food", "spicy dish", "want spicy")):
+        return {"min_spice": 3, "_is_category": True}
+    if any(p in lower for p in ("breakfast",)):
+        return {"cuisine": "South Indian", "max_spice": 2, "_is_category": True}
+    if any(p in lower for p in ("snack", "snacks")):
+        return {"cuisine": "Street Food", "_is_category": True}
+    return None
+
+
+def _to_voice_friendly_reply(reply: str) -> str:
+    """Produce a short, natural spoken reply for voice conversations."""
+    clean = re.sub(r"`[^`]+`", "", reply)
+    clean = re.sub(r"\*\*([^*]+)\*\*", r"\1", clean)
+    clean = re.sub(r"\*([^*]+)\*", r"\1", clean)
+    clean = re.sub(r"\s*\(\s*\)", "", clean)
+    lines = [ln.strip().lstrip("-• ").strip() for ln in clean.splitlines() if ln.strip()]
+    if not lines:
+        return "How can I help with your order?"
+    # Keep spoken response concise: intro + up to 2 short option lines.
+    spoken = " ".join(lines[:3])
+    spoken = re.sub(r"\s+", " ", spoken).strip()
+    if len(spoken) > 280:
+        spoken = spoken[:277].rsplit(" ", 1)[0] + "."
+    return spoken
+
+
 def _extract_dish_phrase_for_add(text: str) -> str:
     _, without_constraints = _extract_dietary_and_allergen_constraints(text)
     cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", without_constraints)
@@ -719,6 +791,44 @@ def _deterministic_classify(
         if params.get("restaurant_id"):
             return "get_menu", params, False, None
 
+    # 12b. Natural ordinal cart add ("add the second one", "add the first one")
+    ord_idx = _extract_ordinal_index(raw)
+    if ord_idx is not None and re.search(r"\b(add|order|pick|choose|take|select)\b", lower):
+        last_dishes = memory_state.get("last_menu_dishes") or []
+        if last_dishes:
+            try:
+                chosen = last_dishes[ord_idx]
+                params["dish_id"] = chosen["id"]
+                params["quantity"] = _extract_quantity(lower) or 1
+                return "add_to_cart", params, False, None
+            except IndexError:
+                return (
+                    "clarify",
+                    params,
+                    True,
+                    f"I only showed {len(last_dishes)} option(s) — please pick a number between 1 and {len(last_dishes)}.",
+                )
+        return (
+            "clarify",
+            params,
+            True,
+            "I don't have a recent list of dishes to pick from yet. Tell me what you're craving and I'll find safe options!",
+        )
+
+    # 12c. Category & natural discovery queries ("something spicy", "street food", "show me more", "I'm hungry")
+    cat_params = _extract_category_intent_params(raw)
+    if cat_params is not None:
+        if cat_params.get("_wants_more"):
+            params["_wants_more"] = True
+        else:
+            for k, v in cat_params.items():
+                if not k.startswith("_") and k not in params:
+                    params[k] = v
+            params["_is_category"] = True
+            params.pop("query", None)
+        params.setdefault("city", user_profile.get("city"))
+        return "get_menu", params, False, None
+
     # 13. Add to cart by explicit dish_id or natural-language add/put-in-cart request
     has_add_intent = bool(
         dish_id_match
@@ -765,7 +875,7 @@ def _deterministic_classify(
         any(p in lower for p in _AMBIGUOUS_PHRASES)
         or (len(raw.split()) <= 2 and not city and not cuisine and not budget_spec)
     ):
-        if any(kw in lower for kw in ("restaurant", "restaurants", "food", "places", "biryani", "dosa", "idly", "idli", "chaat", "pani", "puri", "vada", "paneer", "prawn", "fish", "crab", "seafood", "chicken", "mutton", "dessert", "lunch", "dinner", "chinese", "south indian", "north indian")):
+        if any(kw in lower for kw in ("restaurant", "restaurants", "food", "places", "biryani", "dosa", "idly", "idli", "chaat", "chaatt", "chatt", "chat", "pani", "puri", "vada", "paneer", "prawn", "fish", "crab", "seafood", "chicken", "mutton", "dessert", "lunch", "dinner", "chinese", "south indian", "north indian")):
             pass
         else:
             return (
@@ -901,7 +1011,7 @@ def _merge_turn_constraints(
     is_followup = _is_followup_edit(raw_message, prev)
 
     # Extract explicit "cheaper" / "spicier" / "faster" modifiers cleanly.
-    wants_spicier = "spicier" in lower or "more spicy" in lower
+    wants_spicier = "spicier" in lower or "more spicy" in lower or "make it spicy" in lower
     wants_milder = any(p in lower for p in ("less spicy", "milder", "not spicy", "not so spicy"))
     wants_cheaper = "cheaper" in lower
     wants_faster = "faster" in lower or "quicker" in lower
@@ -1020,9 +1130,8 @@ def _merge_turn_constraints(
         merged["max_price"] = None
         merged["max_total_budget"] = None
     elif effective_params.get("max_price") is not None:
-        # Gemini may emit bare `max_price` for "under ₹X"; default to total_with_delivery
-        # unless message explicitly says "each"/"per dish".
-        if re.search(r"\b(each|per\s+dish|per\s+item|dish\s+price)\b", lower):
+        # Preserve explicit per-dish scope from category intents or "each"/"per dish".
+        if effective_params.get("budget_scope") == "dish" or re.search(r"\b(each|per\s+dish|per\s+item|dish\s+price)\b", lower):
             merged["budget_scope"] = "dish"
             merged["max_price"] = float(effective_params["max_price"])
             merged["max_total_budget"] = None
@@ -1068,6 +1177,11 @@ def _merge_turn_constraints(
         merged["suggestions_only"] = False
 
     # Copy merged constraint fields back into `effective_params` for downstream execution.
+    if effective_params.get("_wants_more"):
+        merged.pop("query", None)
+    if effective_params.get("_is_category"):
+        merged.pop("query", None)
+        effective_params.pop("query", None)
     for key in (
         "query",
         "city",
@@ -1485,8 +1599,13 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                                 "city": eff_city,
                                 "total_db_matches": int(d_data.get("total_db_matches") or 0),
                                 "closed_matches": int(d_data.get("closed_matches") or 0),
+                                "city_closed_matches": int(d_data.get("city_closed_matches") or 0),
+                                "available_in_cities": list(d_data.get("available_in_cities") or []),
                                 "city_matches": int(d_data.get("city_matches") or 0),
                                 "excluded_by_safety": int(d_data.get("excluded_by_safety") or 0),
+                                "missing_allergen_matches": int(d_data.get("missing_allergen_matches") or 0),
+                                "diet_excluded_matches": int(d_data.get("diet_excluded_matches") or 0),
+                                "allergen_excluded_matches": int(d_data.get("allergen_excluded_matches") or 0),
                                 "excluded_by_filters": int(d_data.get("excluded_by_filters") or 0),
                                 "excluded_by_budget": int(d_data.get("excluded_by_budget") or 0),
                                 "budget_rejections": list(d_data.get("budget_rejections") or []),
@@ -1566,6 +1685,80 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
             else:
                 query_text = (params.get("query") or "").strip()
                 eff_city = params.get("city") or profile.get("city")
+            # Track previously shown dishes so "show me more" / "what else" never repeats them!
+            if params.get("_wants_more"):
+                prev_shown = list(mem.get("shown_base_dishes") or [])
+                alt_ok, alt_data, alt_trace = call_recommendations_service(
+                    db=db,
+                    user=user,
+                    city=params.get("city") or profile.get("city"),
+                    cuisine=params.get("cuisine"),
+                    max_price=turn_max_price,
+                    max_total_budget=turn_max_total_budget,
+                    existing_cart_subtotal=existing_cart_subtotal,
+                    min_spice=params.get("min_spice"),
+                    max_spice=max_spice,
+                    jain_only=turn_jain,
+                    vegan_only=turn_vegan,
+                    no_onion_garlic=turn_nog,
+                    exclude_allergens=turn_excl_algs,
+                    exclude_dish_terms=prev_shown,
+                    limit=4,
+                )
+                traces.append(alt_trace)
+                recs = (alt_data or {}).get("recommendations") or [] if alt_ok else []
+                # If the current cuisine has no unshown dishes left, broaden to other cuisines
+                # in the same city while preserving ALL safety, allergen, budget, and spice rules.
+                if not recs and params.get("cuisine"):
+                    alt_ok2, alt_data2, alt_trace2 = call_recommendations_service(
+                        db=db,
+                        user=user,
+                        city=params.get("city") or profile.get("city"),
+                        cuisine=None,
+                        max_price=turn_max_price,
+                        max_total_budget=turn_max_total_budget,
+                        existing_cart_subtotal=existing_cart_subtotal,
+                        min_spice=params.get("min_spice"),
+                        max_spice=max_spice,
+                        jain_only=turn_jain,
+                        vegan_only=turn_vegan,
+                        no_onion_garlic=turn_nog,
+                        exclude_allergens=turn_excl_algs,
+                        exclude_dish_terms=prev_shown,
+                        limit=4,
+                    )
+                    traces.append(alt_trace2)
+                    if alt_ok2:
+                        recs = (alt_data2 or {}).get("recommendations") or []
+                if recs:
+                    dish_cards = [{**r["dish"], "suggested_quantity": sugg_qty} for r in recs]
+                    outputs["discovered_dishes"] = dish_cards
+                    outputs["is_dynamic_more"] = True
+                    new_bases = [_base_dish_name(d["name"]) for d in dish_cards]
+                    mem["shown_base_dishes"] = list(dict.fromkeys(prev_shown + new_bases))[-20:]
+                    mem["last_menu_dishes"] = [
+                        {"id": d["id"], "name": d["name"], "price": d["price"], "spice_level": d["spice_level"]}
+                        for d in dish_cards[:10]
+                    ]
+                    mem["active_restaurant_id"] = dish_cards[0].get("restaurant_id")
+                    mem["active_restaurant_name"] = dish_cards[0].get("restaurant_name")
+                else:
+                    outputs["no_more_options"] = True
+                return {
+                    "tool_traces": traces,
+                    "guardrail_events": events,
+                    "tool_outputs": outputs,
+                    "cart_snapshot": cart_snapshot,
+                    "order_result": order_result,
+                    "restaurant_cards": [],
+                    "dish_cards": dish_cards,
+                    "order_options": order_options,
+                    "updated_memory_state": mem,
+                }
+
+            else:
+                query_text = (params.get("query") or "").strip()
+                eff_city = params.get("city") or profile.get("city")
                 # Fast cross-restaurant real-DB dish search (strictly enforces all guardrails + budget!)
                 d_ok, d_data, d_trace = call_dish_search_service(
                     db=db,
@@ -1593,6 +1786,28 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 found_dishes = (d_data or {}).get("dishes") or [] if d_ok else []
 
                 if found_dishes:
+                    # For category requests with no specific dish query, diversify across restaurants/dishes.
+                    # Never replace ETA-constrained results with un-ETA-filtered recommendations!
+                    if not query_text and params.get("_is_category") and params.get("max_eta_minutes") is None:
+                        rec_ok, rec_data, rec_trace = call_recommendations_service(
+                            db=db,
+                            user=user,
+                            city=eff_city,
+                            cuisine=params.get("cuisine"),
+                            max_price=turn_max_price,
+                            max_total_budget=turn_max_total_budget,
+                            existing_cart_subtotal=existing_cart_subtotal,
+                            min_spice=params.get("min_spice"),
+                            max_spice=max_spice,
+                            jain_only=turn_jain,
+                            vegan_only=turn_vegan,
+                            no_onion_garlic=turn_nog,
+                            exclude_allergens=turn_excl_algs,
+                            limit=5,
+                        )
+                        if rec_ok and (rec_data or {}).get("recommendations"):
+                            traces.append(rec_trace)
+                            found_dishes = [r["dish"] for r in rec_data["recommendations"]]
                     dish_cards = [{**d, "suggested_quantity": sugg_qty} for d in found_dishes[:6]]
                     outputs["discovered_dishes"] = dish_cards
                     outputs["suggested_quantity"] = sugg_qty
@@ -1603,6 +1818,10 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                         "max_total_budget": turn_max_total_budget,
                         "suggestions_only": suggestions_only,
                     }
+                    # Track shown base names for follow-ups like "show me more"
+                    prev_shown = list(mem.get("shown_base_dishes") or [])
+                    new_bases = [_base_dish_name(d["name"]) for d in dish_cards]
+                    mem["shown_base_dishes"] = list(dict.fromkeys(prev_shown + new_bases))[-20:]
                     # Hydrate ONLY the open restaurants that own those verified safe dishes!
                     seen_rest_ids: list[str] = []
                     for d in dish_cards:
@@ -1652,14 +1871,20 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                         }
                     )
                 else:
-                    # NO safe/affordable matching dish found! NEVER return unrelated restaurants as fake matches.
+                    # NO safe/affordable matching dish found! Capture exact root-cause diagnostics.
                     diag = {
                         "query": query_text,
+                        "cuisine": params.get("cuisine"),
                         "city": eff_city,
                         "total_db_matches": int((d_data or {}).get("total_db_matches") or 0),
                         "closed_matches": int((d_data or {}).get("closed_matches") or 0),
+                        "city_closed_matches": int((d_data or {}).get("city_closed_matches") or 0),
+                        "available_in_cities": list((d_data or {}).get("available_in_cities") or []),
                         "city_matches": int((d_data or {}).get("city_matches") or 0),
                         "excluded_by_safety": int((d_data or {}).get("excluded_by_safety") or 0),
+                        "missing_allergen_matches": int((d_data or {}).get("missing_allergen_matches") or 0),
+                        "diet_excluded_matches": int((d_data or {}).get("diet_excluded_matches") or 0),
+                        "allergen_excluded_matches": int((d_data or {}).get("allergen_excluded_matches") or 0),
                         "excluded_by_filters": int((d_data or {}).get("excluded_by_filters") or 0),
                         "excluded_by_budget": int((d_data or {}).get("excluded_by_budget") or 0),
                         "budget_rejections": list((d_data or {}).get("budget_rejections") or []),
@@ -1674,6 +1899,44 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     outputs["query_no_match"] = query_text
                     restaurant_cards = []
                     dish_cards = []
+
+                    # Fetch dynamic, verified alternatives from eligible open kitchens — NEVER
+                    # re-suggesting the rejected dish! Skip auto-attaching dishes for strict
+                    # explicit total-budget rejections so zero unaffordable items leak into cards.
+                    should_suggest_alts = bool(
+                        diag["excluded_by_budget"] == 0
+                        and params.get("max_eta_minutes") is None
+                        and not (diag["excluded_by_safety"] > 0 and turn_max_total_budget is not None)
+                    )
+                    if should_suggest_alts:
+                        excl_terms = [t for t in [query_text] if t]
+                        alt_ok, alt_data, alt_trace = call_recommendations_service(
+                            db=db,
+                            user=user,
+                            city=eff_city,
+                            max_price=turn_max_price,
+                            max_total_budget=turn_max_total_budget,
+                            existing_cart_subtotal=existing_cart_subtotal,
+                            min_spice=params.get("min_spice"),
+                            max_spice=max_spice,
+                            jain_only=turn_jain,
+                            vegan_only=turn_vegan,
+                            no_onion_garlic=turn_nog,
+                            exclude_allergens=turn_excl_algs,
+                            exclude_dish_terms=excl_terms,
+                            limit=3,
+                        )
+                        if alt_ok and alt_data and alt_data.get("recommendations"):
+                            traces.append(alt_trace)
+                            alt_dishes = [
+                                {**r["dish"], "suggested_quantity": sugg_qty}
+                                for r in alt_data["recommendations"]
+                            ]
+                            outputs["alternative_dishes"] = alt_dishes
+                            mem["last_menu_dishes"] = [
+                                {"id": d["id"], "name": d["name"], "price": d["price"], "spice_level": d["spice_level"]}
+                                for d in alt_dishes
+                            ]
 
                     if diag["excluded_by_budget"] > 0:
                         events.append(
@@ -1703,7 +1966,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                             {
                                 "check": "dish_relevance",
                                 "status": "info",
-                                "detail": f"No dish named '{query_text}' exists in the 3,000-dish dataset.",
+                                "detail": f"No matching menu item found for '{query_text}'.",
                             }
                         )
 
@@ -1821,8 +2084,13 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                             "city": eff_city,
                             "total_db_matches": int(d_data.get("total_db_matches") or 0),
                             "closed_matches": int(d_data.get("closed_matches") or 0),
+                            "city_closed_matches": int(d_data.get("city_closed_matches") or 0),
+                            "available_in_cities": list(d_data.get("available_in_cities") or []),
                             "city_matches": int(d_data.get("city_matches") or 0),
                             "excluded_by_safety": int(d_data.get("excluded_by_safety") or 0),
+                            "missing_allergen_matches": int(d_data.get("missing_allergen_matches") or 0),
+                            "diet_excluded_matches": int(d_data.get("diet_excluded_matches") or 0),
+                            "allergen_excluded_matches": int(d_data.get("allergen_excluded_matches") or 0),
                             "excluded_by_filters": int(d_data.get("excluded_by_filters") or 0),
                             "excluded_reasons": list(d_data.get("excluded_reasons") or []),
                         }
@@ -1882,6 +2150,11 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                             cart_rest_id and any(d.get("restaurant_id") != cart_rest_id for d in dish_cards)
                         ),
                         "cart_restaurant_id": cart_rest_id,
+                        "cart_restaurant_name": (
+                            vc_data.get("restaurant_name")
+                            if (vc_ok and vc_data and cart_rest_id)
+                            else None
+                        ),
                     }
                     mem["last_menu_dishes"] = [
                         {"id": d["id"], "name": d["name"], "price": d["price"], "spice_level": d["spice_level"]}
@@ -2116,7 +2389,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     "status": "passed",
                     "detail": (
                         f"Preview created for INR {data['total_amount']:.2f}. Waiting for explicit "
-                        + ("two-step confirmation (> INR 2,000)." if high_value else "user confirmation.")
+                        + ("two-step confirmation (>= INR 2,000)." if high_value else "user confirmation.")
                     ),
                 }
             )
@@ -2139,7 +2412,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         }
 
     # ------------------------------------------------------------------
-    # Node 5: confirm_node (explicit + extra > INR 2,000 confirmation)
+    # Node 5: confirm_node (explicit + extra >= INR 2,000 confirmation)
     # ------------------------------------------------------------------
     def confirm_node(state: GenieState) -> dict[str, Any]:
         traces = list(state.get("tool_traces") or [])
@@ -2155,7 +2428,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
 
         stage = mem.get("awaiting_confirmation_stage", "standard")
         if stage == "high_value_initial":
-            # Enforce explicit second confirmation for orders > INR 2,000!
+            # Enforce explicit second confirmation for orders >= INR 2,000!
             mem["awaiting_confirmation_stage"] = "high_value_final"
             outputs["needs_second_high_value_confirmation"] = {
                 "confirmation_id": conf_id,
@@ -2167,7 +2440,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     "status": "warning",
                     "detail": (
                         f"Order total (INR {float(mem.get('pending_confirmation_total') or 0):.2f}) "
-                        "exceeds INR 2,000. Requesting explicit second confirmation before calling place_order."
+                        "is INR 2,000 or more. Requesting explicit second confirmation before calling place_order."
                     ),
                 }
             )
@@ -2294,8 +2567,8 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         elif "needs_second_high_value_confirmation" in outputs:
             hv = outputs["needs_second_high_value_confirmation"]
             reply = (
-                f"Your order total is **INR {float(hv['total_amount']):.2f}**, which exceeds "
-                "**INR 2,000**. Because this is a high-value order, please give one more explicit "
+                f"Your order total is **INR {float(hv['total_amount']):.2f}**, which is "
+                "**INR 2,000 or more**. Because this is a high-value order, please give one more explicit "
                 "confirmation by replying **\"Yes, I confirm this high-value order\"**."
             )
         elif "place_order" in outputs:
@@ -2321,15 +2594,33 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
             )
             if p.get("requires_extra_confirmation"):
                 reply += (
-                    "\nThis order exceeds **INR 2,000** and requires extra confirmation. "
+                    "\nThis order is **INR 2,000 or more** and requires extra confirmation. "
                     "Reply **\"Yes, confirm\"** to proceed to the final high-value confirmation step, or **\"No\"** to cancel."
                 )
             else:
                 reply += "\nReply **\"Yes, place the order\"** to confirm, or **\"No\"** to cancel."
+        elif "no_more_options" in outputs:
+            reply = (
+                "I've already shown all matching open options for your current preferences and budget. "
+                "Would you like to try a different cuisine or adjust your budget?"
+            )
         elif "dish_search_diagnostics" in outputs and not (outputs.get("discovered_dishes") or []):
             diag = outputs["dish_search_diagnostics"]
-            q_label = diag.get("query") or "that dish"
+            q_label = diag.get("query") or (f"{diag['cuisine']} options" if diag.get("cuisine") else "that dish")
+            is_plural = not diag.get("query") and bool(diag.get("cuisine"))
             city_label = diag.get("city") or profile.get("city") or "your city"
+            alt_dishes = outputs.get("alternative_dishes") or []
+            alt_block = ""
+            if alt_dishes:
+                alt_lines = [
+                    f"- **{d['name']}** from **{d.get('restaurant_name')}** — ₹{d['price']:.0f} (rated {d['rating']}/5)"
+                    for d in alt_dishes[:3]
+                ]
+                alt_block = (
+                    f"\n\nHere are available options in **{city_label}** that match your preferences:\n"
+                    + "\n".join(alt_lines)
+                )
+
             if diag.get("excluded_by_budget", 0) > 0 and diag.get("budget_rejections"):
                 nearest = diag["budget_rejections"][0]
                 budget_cap = (
@@ -2352,44 +2643,69 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 )
                 qty_n = int(nearest.get("quantity") or 1)
                 qty_txt = f"{qty_n}x " if qty_n > 1 else ""
+                item_sub = float(nearest["item_subtotal"])
+                combined_sub = float(nearest["subtotal"])
+                deliv_fee = float(nearest["delivery_fee"])
+                tot_amt = float(nearest["total_amount"])
+                if combined_sub > item_sub + 0.01:
+                    existing_sub = combined_sub - item_sub
+                    reply = (
+                        f"Adding **{qty_txt}{nearest['dish_name']}** (**₹{item_sub:.0f}**) to your existing cart "
+                        f"(**₹{existing_sub:.0f}**) plus **₹{deliv_fee:.0f}** delivery brings the total to "
+                        f"**₹{tot_amt:.0f}**. "
+                        f"This exceeds your **₹{float(budget_cap or 0):.0f}** {scope_label}. "
+                        "I didn't add anything to your cart or relax your dietary or allergy preferences. "
+                        "Would you like to see other eligible options or raise your budget?"
+                    )
+                else:
+                    reply = (
+                        f"The **{qty_txt}{nearest['dish_name']}** costs **₹{item_sub:.0f}** "
+                        f"and delivery costs **₹{deliv_fee:.0f}**, bringing the total to "
+                        f"**₹{tot_amt:.0f}**. "
+                        f"This exceeds your **₹{float(budget_cap or 0):.0f}** {scope_label}. "
+                        "I didn't add anything to your cart or relax your dietary or allergy preferences. "
+                        "Would you like to see other eligible options or raise your budget?"
+                    )
+            elif diag.get("missing_allergen_matches", 0) > 0 and diag.get("allergen_excluded_matches", 0) == 0 and diag.get("diet_excluded_matches", 0) == 0:
                 reply = (
-                    f"The **{qty_txt}{nearest['dish_name']}** costs **₹{float(nearest['item_subtotal']):.0f}** "
-                    f"and delivery costs **₹{float(nearest['delivery_fee']):.0f}**, bringing the total to "
-                    f"**₹{float(nearest['total_amount']):.0f}**. "
-                    f"This exceeds your **₹{float(budget_cap or 0):.0f}** {scope_label}. "
-                    f"I didn't add anything to your cart or relax your dietary/allergen filters. "
-                    "Would you like to see other eligible options or raise your budget?"
+                    f"**{q_label}** {'don\'t' if is_plural else 'doesn\'t'} have complete ingredient information to verify against your allergy profile, "
+                    "so I skipped it to keep you safe."
+                    + alt_block
                 )
-            elif diag.get("excluded_by_safety", 0) > 0:
-                reasons_txt = ", ".join(diag.get("excluded_reasons") or ["dietary or allergen rules"])
+            elif diag.get("allergen_excluded_matches", 0) > 0:
+                readable_algs = ", ".join(format_allergen_label(a) for a in (profile.get("allergens") or []))
+                alg_note = f" ({readable_algs})" if readable_algs else ""
                 reply = (
-                    f"I found **{diag['excluded_by_safety']}** matching dish(es) for **{q_label}** "
-                    f"in **{city_label}**, but they were all excluded by your safety filters ({reasons_txt}). "
-                    "I never recommend unsafe items or unrelated restaurants. "
-                    "Try another dish or review your dietary/allergen preferences in Profile."
+                    f"I skipped **{q_label}** in **{city_label}** because available options contain an allergen you're avoiding{alg_note}."
+                    + alt_block
+                )
+            elif diag.get("diet_excluded_matches", 0) > 0 or diag.get("excluded_by_safety", 0) > 0:
+                diet_name = str(profile.get("diet") or "dietary").title()
+                reply = (
+                    f"**{q_label}** {'aren\'t' if is_plural else 'isn\'t'} compatible with your **{diet_name}** preference at open kitchens in **{city_label}**."
+                    + alt_block
                 )
             elif diag.get("excluded_by_filters", 0) > 0:
                 reply = (
-                    f"I found **{diag['excluded_by_filters']}** safe dish(es) matching **{q_label}** "
-                    f"in **{city_label}**, but none met your budget/spice/ETA filters. "
-                    "Try increasing your budget or relaxing those filters!"
+                    f"I found matching options for **{q_label}** in **{city_label}**, but none met your current spice, delivery time, or budget preferences."
+                    + alt_block
                 )
-            elif diag.get("total_db_matches", 0) > 0:
-                closed_note = (
-                    f" ({diag['closed_matches']} at currently closed restaurants)"
-                    if diag.get("closed_matches", 0) > 0
-                    else ""
-                )
+            elif diag.get("city_closed_matches", 0) > 0:
                 reply = (
-                    f"**{q_label}** exists in our dataset{closed_note}, but none are currently available "
-                    f"at open restaurants in **{city_label}**. Try another city or pick a different dish like "
-                    "Idli Sambar, Masala Dosa, Pani Puri, or Paneer Tikka."
+                    f"Kitchens serving **{q_label}** in **{city_label}** are currently closed right now."
+                    + alt_block
+                )
+            elif diag.get("available_in_cities"):
+                cities_txt = ", ".join(diag["available_in_cities"][:3])
+                reply = (
+                    f"**{q_label}** {'aren\'t' if is_plural else 'isn\'t'} available from open kitchens in **{city_label}** right now "
+                    f"({'they are' if is_plural else 'it is'} available in {cities_txt})."
+                    + alt_block
                 )
             else:
                 reply = (
-                    f"I couldn't find any dish matching **{q_label}** in our 3,000-dish database, so I didn't "
-                    "show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, "
-                    "**Pani Puri**, **Chaat**, or **Biryani**!"
+                    f"I couldn't find **{q_label}** on any open menu in **{city_label}** right now."
+                    + alt_block
                 )
         elif "search_restaurants" in outputs:
             rests = outputs["search_restaurants"].get("restaurants") or []
@@ -2511,7 +2827,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 else ""
             )
             conflict_note = (
-                f"\n*(Note: your cart currently contains items from `{meta.get('cart_restaurant_id')}` — clear your cart before adding from a different restaurant.)*"
+                f"\n*(Note: your cart currently contains items from **{meta.get('cart_restaurant_name') or 'another restaurant'}** — you'll be asked to replace it before adding from a different restaurant.)*"
                 if meta.get("cart_restaurant_conflict")
                 else ""
             )
@@ -2567,7 +2883,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     f"**Total: INR {cart['total_amount']:.2f}**"
                 )
                 if cart.get("requires_high_value_confirmation"):
-                    reply += "\n*(Note: total exceeds INR 2,000 — extra confirmation will be required at checkout.)*"
+                    reply += "\n*(Note: total is INR 2,000 or more — extra confirmation will be required at checkout.)*"
         elif "track_order" in outputs:
             o = outputs["track_order"]
             delivered_note = (
@@ -2620,6 +2936,9 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
             if polished:
                 reply = polished
 
+        if state.get("voice_mode"):
+            reply = _to_voice_friendly_reply(reply)
+
         return {
             "assistant_reply": reply,
             "updated_memory_state": mem,
@@ -2669,6 +2988,7 @@ def run_genie_agent(
     recent_messages: list[dict[str, str]],
     context_summary: str | None,
     memory_state: dict[str, Any],
+    voice_mode: bool = False,
 ) -> GenieState:
     """Execute one full turn of the LangGraph agent for an authenticated user."""
     mcp_client = MCPToolClient(bearer_token=bearer_token)
@@ -2694,6 +3014,7 @@ def run_genie_agent(
         "timing_ms": {"intent_llm_ms": 0.0, "reply_llm_ms": 0.0},
         "gemini_calls_made": 0,
         "reply_polish_skipped": True,
+        "voice_mode": voice_mode,
     }
     t_graph = time.perf_counter()
     final_state = graph.invoke(initial_state)

@@ -78,8 +78,10 @@ export function RestaurantDetailPage() {
   }, [id, maxPrice, maxSpice, jainOnly, safeOnly, debouncedQuery])
 
   const handleAdd = async (dishId: string) => {
-    await addItem(dishId, 1)
-    openDrawer()
+    const updated = await addItem(dishId, 1)
+    if (updated) {
+      openDrawer()
+    }
   }
 
   // Navigate back preserving exact search URL state when coming from Explore Restaurants (BUG 05).

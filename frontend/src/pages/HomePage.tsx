@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
 import { api } from '../services/api'
 import { SUPPORTED_CUISINES, type RecommendationItem, type RestaurantSummary } from '../types/api'
+import { formatAllergenList } from '../utils/allergens'
 
 export function HomePage() {
   const { user } = useAuth()
@@ -61,8 +62,10 @@ export function HomePage() {
   }, [profileCacheKey, user?.city])
 
   const handleAdd = async (dishId: string) => {
-    await addItem(dishId, 1)
-    openDrawer()
+    const updated = await addItem(dishId, 1)
+    if (updated) {
+      openDrawer()
+    }
   }
 
   return (
@@ -74,7 +77,7 @@ export function HomePage() {
             <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-[#FFF1F3]">
               <ShieldCheck className="h-3.5 w-3.5" />
               Profile guardrails active: {(user?.is_vegan ? 'VEGAN' : user?.diet || 'veg').toUpperCase()}
-              {user?.allergens.length ? ` • No ${user.allergens.join(', ')}` : ''}
+              {user?.allergens.length ? ` • No ${formatAllergenList(user.allergens)}` : ''}
             </p>
             <h1 className="mt-3 font-display text-2xl font-extrabold sm:text-3xl">
               Hi {user?.name.split(' ')[0]}, what are you craving in {user?.city}?
@@ -122,8 +125,8 @@ export function HomePage() {
           {/* Explainable recommendations */}
           <section className="mt-10">
             <div className="flex items-center justify-between">
-              <h2 className="flex items-center gap-2 font-display text-xl font-extrabold text-stone-900">
-                <Sparkles className="h-5 w-5 text-[#C8102E]" />
+              <h2 className="flex items-center gap-2 font-display text-xl font-extrabold text-[var(--tg-text)]">
+                <Sparkles className="h-5 w-5 text-[#C8102E] dark:text-[#FF9AAB]" />
                 Safe Picks For You
               </h2>
               <Link to="/chat" className="text-xs font-semibold text-[#C8102E] dark:text-[#FF9AAB] hover:underline">
@@ -139,7 +142,7 @@ export function HomePage() {
                 {recommendations.map((rec) => (
                   <div key={rec.dish.id} className="flex flex-col gap-1.5">
                     <DishCard dish={rec.dish} restaurantOpen={Boolean(rec.dish.restaurant_is_open)} onAdd={handleAdd} />
-                    <p className="px-1 text-[11px] leading-snug text-stone-500">{rec.explanation}</p>
+                    <p className="px-1 text-[11px] leading-snug text-[var(--tg-text-secondary)]">{rec.explanation}</p>
                   </div>
                 ))}
               </div>
@@ -149,7 +152,7 @@ export function HomePage() {
           {/* Featured open restaurants */}
           <section className="mt-12">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-extrabold text-stone-900">
+              <h2 className="font-display text-xl font-extrabold text-[var(--tg-text)]">
                 Open Restaurants in {user?.city}
               </h2>
               <Link to="/search" className="text-xs font-semibold text-[#C8102E] dark:text-[#FF9AAB] hover:underline">
