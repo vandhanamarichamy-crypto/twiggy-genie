@@ -125,6 +125,7 @@ export function useVoiceConversation({
   const [isOpen, setIsOpen] = useState(false)
   const [state, setState] = useState<VoiceConversationState>('idle')
   const [transport, setTransport] = useState<'websocket' | 'rest_fallback'>('websocket')
+  const [wsConnected, setWsConnected] = useState(false)
   const [liveTranscript, setLiveTranscript] = useState('')
   const [lastAgentReply, setLastAgentReply] = useState('')
   const [history, setHistory] = useState<VoiceTranscriptEntry[]>([])
@@ -228,6 +229,7 @@ export function useVoiceConversation({
 
   const closeSocket = useCallback(() => {
     wsReadyRef.current = false
+    setWsConnected(false)
     const ws = wsRef.current
     wsRef.current = null
     manualCloseRef.current = true
@@ -576,6 +578,7 @@ export function useVoiceConversation({
             window.clearTimeout(connectTimer)
             settled = true
             wsReadyRef.current = true
+            setWsConnected(true)
             setTransport('websocket')
             if (typeof msg.conversation_id === 'string' && msg.conversation_id) {
               convIdRef.current = msg.conversation_id
@@ -629,6 +632,7 @@ export function useVoiceConversation({
       ws.onclose = () => {
         window.clearTimeout(connectTimer)
         wsReadyRef.current = false
+        setWsConnected(false)
         if (!activeRef.current || manualCloseRef.current) return
         if (!settled) {
           fallbackStart()
@@ -663,6 +667,7 @@ export function useVoiceConversation({
     setHistory([])
     setLiveTranscript('')
     setLastAgentReply('')
+    setWsConnected(false)
     setPausedNoSpeech(false)
     pausedNoSpeechRef.current = false
     noSpeechCountRef.current = 0
@@ -767,6 +772,7 @@ export function useVoiceConversation({
     isOpen,
     state,
     transport,
+    wsConnected,
     liveTranscript,
     lastAgentReply,
     history,

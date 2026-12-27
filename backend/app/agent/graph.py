@@ -44,6 +44,7 @@ from app.guardrails.food_safety import (
     is_user_vegan,
 )
 from app.models import User
+from app.services import commerce
 from app.schemas.auth import ALLERGEN_ALIASES, CITY_CANONICAL_MAP
 from app.services.commerce import (
     _base_dish_name,
@@ -558,7 +559,7 @@ def _extract_dish_phrase_for_add(text: str) -> str:
     _, without_constraints = _extract_dietary_and_allergen_constraints(text)
     cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", without_constraints)
     cleaned = re.sub(
-        r"\b(please|can you|could you|i need to|need to|i d like to|i would like to|would like to eat|would like to|i want to eat|i want to order|i want to|i want|want to|like to|craving|feeling like|eat|plates? of|bowls? of|cups? of|orders? of|servings? of|put|add|order|get me|give me|find me|find|show me|show|search for|search|some|more|also|and|actually|instead|into my cart|in my cart|into cart|in cart|to my cart|to cart|from the menu|for two|for me|near me|nearby|cart)\b",
+        r"\b(please|can you|could you|i need to|need to|i need|i d like to|i would like to|would like to eat|would like to|i want to eat|i want to order|i want to|i want|want to|like to|craving|feeling like|eat|plates? of|bowls? of|cups? of|orders? of|servings? of|put|add|order|get me|give me|find me|find|show me|show|search for|search|some|more|also|and|actually|instead|into my cart|in my cart|into cart|in cart|to my cart|to cart|from the menu|for two|for me|near me|nearby|cart)\b",
         " ",
         cleaned,
         flags=re.IGNORECASE,
@@ -1585,13 +1586,13 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         turn_qty = int(params.get("quantity") or 1)
         suggestions_only = bool(params.get("suggestions_only"))
 
-        # Fetch live cart subtotal only when evaluating a hard total/subtotal budget
-        # so existing cart items are always factored in accurately.
+        # Fetch live cart subtotal via authenticated commerce service (same DB session,
+        # skips redundant extra MCP session spin-up saving ~1.5–2s on Render/Neon!).
         existing_cart_subtotal = 0.0
         if (turn_max_total_budget is not None or turn_max_subtotal is not None) and intent in {"search_restaurants", "get_menu"}:
-            vc_live_ok, vc_live_data, _ = mcp_client.call_tool("view_cart", {})
-            if vc_live_ok and vc_live_data and int(vc_live_data.get("item_count") or 0) > 0:
-                existing_cart_subtotal = float(vc_live_data.get("subtotal") or 0.0)
+            live_cart = commerce.view_cart(db, user)
+            if live_cart and int(live_cart.item_count or 0) > 0:
+                existing_cart_subtotal = float(live_cart.subtotal or 0.0)
 
         # --- search_restaurants ---
         if intent == "search_restaurants":
@@ -1704,14 +1705,18 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                                     }
                                     outputs["search_restaurants_total_found"] = len(restaurant_cards)
                         elif not rests:
-                            # No matching restaurants AND no safe/affordable matching dishes — record diagnostics honestly!
-                            outputs["dish_search_diagnostics"] = {
+                            # No matching restaurants AND no safe/affordable matching dishes — record full
+                            # diagnostics (including cross-city dietary/allergen notes) AND fetch dynamic
+                            # eligible alternatives so Gemini and deterministic paths behave identically!
+                            diag_sr = {
                                 "query": q_str,
+                                "cuisine": params.get("cuisine"),
                                 "city": eff_city,
                                 "total_db_matches": int(d_data.get("total_db_matches") or 0),
                                 "closed_matches": int(d_data.get("closed_matches") or 0),
                                 "city_closed_matches": int(d_data.get("city_closed_matches") or 0),
                                 "available_in_cities": list(d_data.get("available_in_cities") or []),
+                                "other_city_safety_notes": list(d_data.get("other_city_safety_notes") or []),
                                 "city_matches": int(d_data.get("city_matches") or 0),
                                 "excluded_by_safety": int(d_data.get("excluded_by_safety") or 0),
                                 "missing_allergen_matches": int(d_data.get("missing_allergen_matches") or 0),
@@ -1726,7 +1731,44 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                                 "budget_scope": turn_budget_scope,
                                 "excluded_reasons": list(d_data.get("excluded_reasons") or []),
                             }
+                            outputs["dish_search_diagnostics"] = diag_sr
+                            outputs["discovered_dishes"] = []
+                            outputs["query_no_match"] = q_str
                             restaurant_cards = []
+                            dish_cards = []
+                            should_suggest_alts = bool(
+                                diag_sr["excluded_by_budget"] == 0
+                                and params.get("max_eta_minutes") is None
+                                and not (diag_sr["excluded_by_safety"] > 0 and turn_max_total_budget is not None)
+                            )
+                            if should_suggest_alts:
+                                alt_ok, alt_data, alt_trace = call_recommendations_service(
+                                    db=db,
+                                    user=user,
+                                    city=eff_city,
+                                    max_price=turn_max_price,
+                                    max_total_budget=turn_max_total_budget,
+                                    existing_cart_subtotal=existing_cart_subtotal,
+                                    min_spice=params.get("min_spice"),
+                                    max_spice=params.get("max_spice"),
+                                    jain_only=turn_jain,
+                                    vegan_only=turn_vegan,
+                                    no_onion_garlic=turn_nog,
+                                    exclude_allergens=turn_excl_algs,
+                                    exclude_dish_terms=[q_str],
+                                    limit=3,
+                                )
+                                if alt_ok and alt_data and alt_data.get("recommendations"):
+                                    traces.append(alt_trace)
+                                    alt_dishes = [
+                                        {**r["dish"], "suggested_quantity": turn_qty}
+                                        for r in alt_data["recommendations"]
+                                    ]
+                                    outputs["alternative_dishes"] = alt_dishes
+                                    mem["last_menu_dishes"] = [
+                                        {"id": d["id"], "name": d["name"], "price": d["price"], "spice_level": d["spice_level"]}
+                                        for d in alt_dishes
+                                    ]
             else:
                 outputs["error"] = trace.get("error")
 

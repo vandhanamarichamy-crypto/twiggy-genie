@@ -19,6 +19,7 @@ interface VoiceConversationModalProps {
   isOpen: boolean
   state: VoiceConversationState
   transport: 'websocket' | 'rest_fallback'
+  wsConnected?: boolean
   sttSupported: boolean
   ttsSupported: boolean
   liveTranscript: string
@@ -114,6 +115,7 @@ export function VoiceConversationModal({
   isOpen,
   state,
   transport,
+  wsConnected = false,
   sttSupported,
   ttsSupported,
   liveTranscript,
@@ -215,12 +217,30 @@ export function VoiceConversationModal({
               Twiggy Genie Live Voice
             </h2>
             <p className="flex items-center gap-1.5 text-[11px] text-[#FFF1F3]/70">
-              <Wifi className={`h-3 w-3 ${state === 'reconnecting' ? 'text-amber-300' : 'text-[#C8102E]'}`} />
-              {state === 'reconnecting'
-                ? 'Reconnecting…'
-                : transport === 'websocket'
-                  ? 'Live voice connected'
-                  : 'Voice ready'}
+              <Wifi
+                className={`h-3 w-3 ${
+                  state === 'mic_unavailable' || state === 'error'
+                    ? 'text-rose-400'
+                    : state === 'reconnecting'
+                      ? 'text-amber-300'
+                      : wsConnected
+                        ? 'text-emerald-400'
+                        : 'text-stone-400'
+                }`}
+              />
+              {state === 'mic_unavailable' || (state === 'error' && !wsConnected)
+                ? 'Microphone unavailable'
+                : state === 'requesting_mic'
+                  ? 'Waiting for microphone…'
+                  : state === 'connecting'
+                    ? 'Connecting…'
+                    : state === 'reconnecting'
+                      ? 'Reconnecting…'
+                      : wsConnected
+                        ? 'Live voice connected'
+                        : transport === 'rest_fallback'
+                          ? 'Voice ready'
+                          : 'Waiting to connect'}
             </p>
           </div>
         </div>

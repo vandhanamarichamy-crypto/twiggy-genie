@@ -491,7 +491,7 @@ export function ChatPage() {
           {/* Messages */}
           <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
             {messages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center">
+              <div className="flex min-h-full flex-col items-center justify-center py-6 text-center">
                 <Sparkles className="h-9 w-9 text-[#C8102E]" />
                 <p className="mt-3 font-display text-base font-bold text-stone-800">
                   Ask Genie to find, filter, track, or order food
@@ -964,6 +964,7 @@ export function ChatPage() {
         isOpen={voiceMode.isOpen}
         state={voiceMode.state}
         transport={voiceMode.transport}
+        wsConnected={voiceMode.wsConnected}
         sttSupported={voiceMode.sttSupported}
         ttsSupported={voiceMode.ttsSupported}
         liveTranscript={voiceMode.liveTranscript}

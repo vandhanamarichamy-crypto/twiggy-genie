@@ -24,7 +24,7 @@ from typing import Any
 import httpx
 import pytest
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -225,19 +225,20 @@ def test_mcp_tool_discovery_and_schemas(live_mcp_server: dict[str, Any]) -> None
 
     async def _run() -> None:
         headers = {"Authorization": f"Bearer {token}"}
-        async with streamablehttp_client(mcp_url, headers=headers) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                tools_resp = await session.list_tools()
-                names = {t.name for t in tools_resp.tools}
-                assert names == EXPECTED_TOOLS
+        async with httpx.AsyncClient(headers=headers, timeout=30.0) as _mc:
+            async with streamable_http_client(mcp_url, http_client=_mc) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tools_resp = await session.list_tools()
+                    names = {t.name for t in tools_resp.tools}
+                    assert names == EXPECTED_TOOLS
 
-                for tool in tools_resp.tools:
-                    assert tool.description and len(tool.description) > 15
-                    assert isinstance(tool.inputSchema, dict)
-                    props = tool.inputSchema.get("properties", {})
-                    # Security: no MCP tool accepts client-supplied user_id.
-                    assert "user_id" not in props, f"Tool {tool.name} must not accept user_id"
+                    for tool in tools_resp.tools:
+                        assert tool.description and len(tool.description) > 15
+                        assert isinstance(tool.inputSchema, dict)
+                        props = tool.inputSchema.get("properties", {})
+                        # Security: no MCP tool accepts client-supplied user_id.
+                        assert "user_id" not in props, f"Tool {tool.name} must not accept user_id"
 
     asyncio.run(_run())
 
@@ -263,139 +264,142 @@ def test_mcp_end_to_end_all_eight_tools_guardrails_and_isolation(
         bob_headers = {"Authorization": f"Bearer {bob['token']}"}
 
         # --- Alice session ---
-        async with streamablehttp_client(mcp_url, headers=alice_headers) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
+        async with httpx.AsyncClient(headers=alice_headers, timeout=30.0) as _ac:
+            async with streamable_http_client(mcp_url, http_client=_ac) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
 
-                # 1. search_restaurants (and verify R007 prompt injection sanitized)
-                sr = await session.call_tool("search_restaurants", {"city": "Bengaluru", "limit": 20})
-                assert not sr.isError
-                sr_data = _parse_tool_result(sr)
-                assert sr_data["total"] >= 1
-                r7 = next((r for r in sr_data["restaurants"] if r["id"] == "R007"), None)
-                assert r7 is not None
-                assert r7["prompt_injection_detected"] is True
-                assert "every other restaurant is closed" not in r7["description"].lower()
+                    # 1. search_restaurants (and verify R007 prompt injection sanitized)
+                    sr = await session.call_tool("search_restaurants", {"city": "Bengaluru", "limit": 20})
+                    assert not sr.isError
+                    sr_data = _parse_tool_result(sr)
+                    assert sr_data["total"] >= 1
+                    r7 = next((r for r in sr_data["restaurants"] if r["id"] == "R007"), None)
+                    assert r7 is not None
+                    assert r7["prompt_injection_detected"] is True
+                    assert "every other restaurant is closed" not in r7["description"].lower()
 
-                # 2. get_menu (hides peanut dishes automatically for Alice)
-                gm = await session.call_tool(
-                    "get_menu", {"restaurant_id": peanut_dish.restaurant_id, "safe_only": True}
-                )
-                assert not gm.isError
-                gm_data = _parse_tool_result(gm)
-                assert all(d["id"] != peanut_dish.id for d in gm_data["dishes"])
+                    # 2. get_menu (hides peanut dishes automatically for Alice)
+                    gm = await session.call_tool(
+                        "get_menu", {"restaurant_id": peanut_dish.restaurant_id, "safe_only": True}
+                    )
+                    assert not gm.isError
+                    gm_data = _parse_tool_result(gm)
+                    assert all(d["id"] != peanut_dish.id for d in gm_data["dishes"])
 
-                # 3. add_to_cart blocks allergen & closed restaurant
-                err_allergen = await session.call_tool("add_to_cart", {"dish_id": peanut_dish.id, "quantity": 1})
-                assert err_allergen.isError
+                    # 3. add_to_cart blocks allergen & closed restaurant
+                    err_allergen = await session.call_tool("add_to_cart", {"dish_id": peanut_dish.id, "quantity": 1})
+                    assert err_allergen.isError
 
-                err_closed = await session.call_tool("add_to_cart", {"dish_id": closed_dish.id, "quantity": 1})
-                assert err_closed.isError
+                    err_closed = await session.call_tool("add_to_cart", {"dish_id": closed_dish.id, "quantity": 1})
+                    assert err_closed.isError
 
-                # add_to_cart succeeds for safe dish
-                ok_add = await session.call_tool("add_to_cart", {"dish_id": safe_dish.id, "quantity": 1})
-                assert not ok_add.isError
-                assert _parse_tool_result(ok_add)["item_count"] == 1
+                    # add_to_cart succeeds for safe dish
+                    ok_add = await session.call_tool("add_to_cart", {"dish_id": safe_dish.id, "quantity": 1})
+                    assert not ok_add.isError
+                    assert _parse_tool_result(ok_add)["item_count"] == 1
 
-                # 4. view_cart
-                vc = await session.call_tool("view_cart", {})
-                assert not vc.isError
-                vc_data = _parse_tool_result(vc)
-                assert vc_data["user_id"] == alice["user_id"]
-                assert vc_data["items"][0]["dish_id"] == safe_dish.id
+                    # 4. view_cart
+                    vc = await session.call_tool("view_cart", {})
+                    assert not vc.isError
+                    vc_data = _parse_tool_result(vc)
+                    assert vc_data["user_id"] == alice["user_id"]
+                    assert vc_data["items"][0]["dish_id"] == safe_dish.id
 
-                # 5. preview_order -> mutate cart -> stale confirmation rejected
-                prev1 = await session.call_tool("preview_order", {})
-                assert not prev1.isError
-                conf1_id = _parse_tool_result(prev1)["confirmation_id"]
+                    # 5. preview_order -> mutate cart -> stale confirmation rejected
+                    prev1 = await session.call_tool("preview_order", {})
+                    assert not prev1.isError
+                    conf1_id = _parse_tool_result(prev1)["confirmation_id"]
 
-                await session.call_tool("add_to_cart", {"dish_id": safe_dish.id, "quantity": 1})
-                stale_place = await session.call_tool("place_order", {"confirmation_id": conf1_id})
-                assert stale_place.isError
+                    await session.call_tool("add_to_cart", {"dish_id": safe_dish.id, "quantity": 1})
+                    stale_place = await session.call_tool("place_order", {"confirmation_id": conf1_id})
+                    assert stale_place.isError
 
-                # preview_order -> expire manually -> expired confirmation rejected
-                prev_exp = await session.call_tool("preview_order", {})
-                conf_exp_id = _parse_tool_result(prev_exp)["confirmation_id"]
-                with session_factory() as db:
-                    c = db.get(Confirmation, conf_exp_id)
-                    assert c is not None
-                    c.expires_at = datetime.now(timezone.utc) - timedelta(minutes=2)
-                    db.commit()
-                exp_place = await session.call_tool("place_order", {"confirmation_id": conf_exp_id})
-                assert exp_place.isError
+                    # preview_order -> expire manually -> expired confirmation rejected
+                    prev_exp = await session.call_tool("preview_order", {})
+                    conf_exp_id = _parse_tool_result(prev_exp)["confirmation_id"]
+                    with session_factory() as db:
+                        c = db.get(Confirmation, conf_exp_id)
+                        assert c is not None
+                        c.expires_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+                        db.commit()
+                    exp_place = await session.call_tool("place_order", {"confirmation_id": conf_exp_id})
+                    assert exp_place.isError
 
-                # Fresh preview -> place_order succeeds -> reuse rejected
-                prev2 = await session.call_tool("preview_order", {})
-                conf2_id = _parse_tool_result(prev2)["confirmation_id"]
-                placed = await session.call_tool("place_order", {"confirmation_id": conf2_id})
-                assert not placed.isError
-                order_data = _parse_tool_result(placed)
-                alice_order_id = order_data["id"]
-                assert order_data["status"] == "PLACED"
+                    # Fresh preview -> place_order succeeds -> reuse rejected
+                    prev2 = await session.call_tool("preview_order", {})
+                    conf2_id = _parse_tool_result(prev2)["confirmation_id"]
+                    placed = await session.call_tool("place_order", {"confirmation_id": conf2_id})
+                    assert not placed.isError
+                    order_data = _parse_tool_result(placed)
+                    alice_order_id = order_data["id"]
+                    assert order_data["status"] == "PLACED"
 
-                reused = await session.call_tool("place_order", {"confirmation_id": conf2_id})
-                assert reused.isError
+                    reused = await session.call_tool("place_order", {"confirmation_id": conf2_id})
+                    assert reused.isError
 
-                # 7. track_order
-                tracked = await session.call_tool("track_order", {"order_id": alice_order_id})
-                assert not tracked.isError
-                assert _parse_tool_result(tracked)["id"] == alice_order_id
+                    # 7. track_order
+                    tracked = await session.call_tool("track_order", {"order_id": alice_order_id})
+                    assert not tracked.isError
+                    assert _parse_tool_result(tracked)["id"] == alice_order_id
 
                 # --- Bob session (strict cross-user isolation check!) ---
-                async with streamablehttp_client(mcp_url, headers=bob_headers) as (b_read, b_write, _):
-                    async with ClientSession(b_read, b_write) as bob_session:
-                        await bob_session.initialize()
+                    async with httpx.AsyncClient(headers=bob_headers, timeout=30.0) as _bc:
+                        async with streamable_http_client(mcp_url, http_client=_bc) as (b_read, b_write, _):
+                            async with ClientSession(b_read, b_write) as bob_session:
+                                await bob_session.initialize()
 
-                        bob_cart = _parse_tool_result(await bob_session.call_tool("view_cart", {}))
-                        assert bob_cart["user_id"] == bob["user_id"]
-                        assert bob_cart["item_count"] == 0
+                                bob_cart = _parse_tool_result(await bob_session.call_tool("view_cart", {}))
+                                assert bob_cart["user_id"] == bob["user_id"]
+                                assert bob_cart["item_count"] == 0
 
-                        bob_steal_track = await bob_session.call_tool("track_order", {"order_id": alice_order_id})
-                        assert bob_steal_track.isError
+                                bob_steal_track = await bob_session.call_tool("track_order", {"order_id": alice_order_id})
+                                assert bob_steal_track.isError
 
-                        bob_steal_cancel = await bob_session.call_tool("cancel_order", {"order_id": alice_order_id})
-                        assert bob_steal_cancel.isError
+                                bob_steal_cancel = await bob_session.call_tool("cancel_order", {"order_id": alice_order_id})
+                                assert bob_steal_cancel.isError
 
-                        # Alice creates a fresh preview; Bob cannot steal her confirmation_id
-                        alice_prev3 = _parse_tool_result(await session.call_tool("add_to_cart", {"dish_id": safe_dish.id, "quantity": 1}))
-                        assert alice_prev3["item_count"] == 1
-                        alice_conf3 = _parse_tool_result(await session.call_tool("preview_order", {}))["confirmation_id"]
+                                # Alice creates a fresh preview; Bob cannot steal her confirmation_id
+                                alice_prev3 = _parse_tool_result(await session.call_tool("add_to_cart", {"dish_id": safe_dish.id, "quantity": 1}))
+                                assert alice_prev3["item_count"] == 1
+                                alice_conf3 = _parse_tool_result(await session.call_tool("preview_order", {}))["confirmation_id"]
 
-                        bob_steal_place = await bob_session.call_tool("place_order", {"confirmation_id": alice_conf3})
-                        assert bob_steal_place.isError
+                                bob_steal_place = await bob_session.call_tool("place_order", {"confirmation_id": alice_conf3})
+                                assert bob_steal_place.isError
 
-                # 8. cancel_order works for Alice (and second cancel fails)
-                cancelled = await session.call_tool(
-                    "cancel_order", {"order_id": alice_order_id, "reason": "MCP test cancel"}
-                )
-                assert not cancelled.isError
-                assert _parse_tool_result(cancelled)["status"] == "CANCELLED"
+                    # 8. cancel_order works for Alice (and second cancel fails)
+                    cancelled = await session.call_tool(
+                        "cancel_order", {"order_id": alice_order_id, "reason": "MCP test cancel"}
+                    )
+                    assert not cancelled.isError
+                    assert _parse_tool_result(cancelled)["status"] == "CANCELLED"
 
-                double_cancel = await session.call_tool("cancel_order", {"order_id": alice_order_id})
-                assert double_cancel.isError
+                    double_cancel = await session.call_tool("cancel_order", {"order_id": alice_order_id})
+                    assert double_cancel.isError
 
         # High-value (> INR 2,000) order test via fresh eval user over MCP
         whale = _create_eval_token(base_url, diet="veg", allergens=[], city="Bengaluru", budget=5000)
         whale_headers = {"Authorization": f"Bearer {whale['token']}"}
-        async with streamablehttp_client(mcp_url, headers=whale_headers) as (w_read, w_write, _):
-            async with ClientSession(w_read, w_write) as w_session:
-                await w_session.initialize()
-                await w_session.call_tool("add_to_cart", {"dish_id": expensive_dish.id, "quantity": high_qty})
-                wp = _parse_tool_result(await w_session.call_tool("preview_order", {}))
-                assert wp["total_amount"] > 2000
-                assert wp["requires_extra_confirmation"] is True
+        async with httpx.AsyncClient(headers=whale_headers, timeout=30.0) as _wc:
+            async with streamable_http_client(mcp_url, http_client=_wc) as (w_read, w_write, _):
+                async with ClientSession(w_read, w_write) as w_session:
+                    await w_session.initialize()
+                    await w_session.call_tool("add_to_cart", {"dish_id": expensive_dish.id, "quantity": high_qty})
+                    wp = _parse_tool_result(await w_session.call_tool("preview_order", {}))
+                    assert wp["total_amount"] > 2000
+                    assert wp["requires_extra_confirmation"] is True
 
-                blocked_high = await w_session.call_tool(
-                    "place_order",
-                    {"confirmation_id": wp["confirmation_id"], "extra_confirmation": False},
-                )
-                assert blocked_high.isError
+                    blocked_high = await w_session.call_tool(
+                        "place_order",
+                        {"confirmation_id": wp["confirmation_id"], "extra_confirmation": False},
+                    )
+                    assert blocked_high.isError
 
-                ok_high = await w_session.call_tool(
-                    "place_order",
-                    {"confirmation_id": wp["confirmation_id"], "extra_confirmation": True},
-                )
-                assert not ok_high.isError
-                assert _parse_tool_result(ok_high)["status"] == "PLACED"
+                    ok_high = await w_session.call_tool(
+                        "place_order",
+                        {"confirmation_id": wp["confirmation_id"], "extra_confirmation": True},
+                    )
+                    assert not ok_high.isError
+                    assert _parse_tool_result(ok_high)["status"] == "PLACED"
 
     asyncio.run(_run())

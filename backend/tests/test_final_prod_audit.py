@@ -303,11 +303,16 @@ def test_checkout_hardening_all_server_side_rejections(seeded_db: sessionmaker[S
                     extra_confirmation=extra,
                 )
         finally:
+            db.expire_all()
+            dish = db.get(Dish, dish.id) or dish
+            rest = db.get(Restaurant, rest.id) or rest
             dish.price = orig_price
             rest.is_open = orig_open
             for o in db.query(Order).filter_by(user_id=u.id).all():
                 db.delete(o)
-            db.delete(u)
+            u_del = db.get(User, u.id)
+            if u_del:
+                db.delete(u_del)
             db.commit()
 
 
@@ -349,4 +354,123 @@ def test_concurrent_confirmation_prevents_duplicate_orders(seeded_db: sessionmak
             u_del = db.get(User, uid)
             if u_del:
                 db.delete(u_del)
+            db.commit()
+
+
+def test_gemini_search_restaurants_fallback_includes_dairy_note_and_dynamic_alternatives(
+    client: TestClient, seeded_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Reproduces the EXACT live production path where Gemini classified
+    'I need to order paneer tikka.' as `intent='search_restaurants'` instead of
+    `get_menu`. Verifies:
+    - other_city_safety_notes prints dairy/Vegan incompatibility
+    - 2-3 real Bengaluru alternative dishes with restaurant names & prices appear
+    - Paneer Tikka is NEVER re-recommended
+    - exclude_allergens=['peanut'] and vegan_only=True appear in trace
+    - No redundant extra MCP view_cart round-trip fires when reading cart subtotal
+    """
+    from app.agent import graph as graph_mod
+
+    monkeypatch.setattr(
+        graph_mod,
+        "classify_intent_with_gemini",
+        lambda **kwargs: (
+            {
+                "intent": "search_restaurants",
+                "query": "paneer tikka",
+                "city": "Bengaluru",
+                "vegan_only": True,
+                "max_total_budget": 500.0,
+            },
+            None,
+        ),
+    )
+    with seeded_db() as db:
+        u = User(
+            id="USR-GEM-SR",
+            name="Gemini SR Tester",
+            email="gem-sr@example.com",
+            password_hash=hash_password("StrongPass@123"),
+            city="Bengaluru",
+            diet="veg",
+            allergens=["peanut"],
+            default_budget=500,
+            food_preferences={"vegan": True},
+            is_active=True,
+        )
+        db.add(u)
+        db.commit()
+    try:
+        lg = client.post("/api/auth/login", json={"email": "gem-sr@example.com", "password": "StrongPass@123"})
+        assert lg.status_code == 200
+        headers = {"Authorization": f"Bearer {lg.json()['token']}"}
+
+        r = client.post("/api/chat", headers=headers, json={"message": "I need to order paneer tikka."})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["engine_used"] == "gemini"
+        reply = body["reply"]
+        assert "bengaluru" in reply.lower()
+        assert "dairy" in reply.lower() and "vegan" in reply.lower(), reply
+        assert "here are available options in **bengaluru**" in reply.lower(), reply
+        after_alts = reply.lower().split("available options", 1)[1]
+        assert "paneer tikka" not in after_alts
+        assert "₹" in after_alts
+        assert not any(tr["tool"] == "view_cart" for tr in body["tool_traces"])
+        sd = [tr for tr in body["tool_traces"] if tr["tool"] == "search_dishes"]
+        assert sd
+        assert "peanut" in (sd[0]["arguments"].get("exclude_allergens") or [])
+        assert sd[0]["arguments"].get("vegan_only") is True
+        alt_trace = [tr for tr in body["tool_traces"] if tr["tool"] == "recommend_alternatives"]
+        assert alt_trace
+    finally:
+        with seeded_db() as db:
+            obj = db.get(User, "USR-GEM-SR")
+            if obj:
+                db.delete(obj)
+                db.commit()
+
+
+def test_voice_mode_rest_fallback_matches_text_safety_and_conciseness(
+    seeded_db: sessionmaker[Session], force_fallback: None
+) -> None:
+    from app.agent.graph import run_genie_agent
+    from app.routers.voice import normalize_voice_transcript
+    from app.services.auth import create_access_token
+
+    with seeded_db() as db:
+        u = User(
+            id="USR-VOICE-REGR",
+            name="Voice Regr",
+            email="voice-regr@example.com",
+            password_hash=hash_password("StrongPass@123"),
+            city="Bengaluru",
+            diet="veg",
+            allergens=["peanut"],
+            default_budget=500,
+            food_preferences={"vegan": True},
+            is_active=True,
+        )
+        db.add(u)
+        db.commit()
+        tok, _ = create_access_token(u)
+        try:
+            st = run_genie_agent(
+                db=db,
+                user=u,
+                bearer_token=tok,
+                conversation_id="voice-regr-1",
+                user_message=normalize_voice_transcript("I need paneer tika"),
+                recent_messages=[],
+                context_summary=None,
+                memory_state={},
+                voice_mode=True,
+            )
+            rep = st["assistant_reply"]
+            assert "**" not in rep and "`" not in rep
+            assert "dairy" in rep.lower() and "vegan" in rep.lower(), rep
+            assert len(rep) <= 280
+        finally:
+            db.delete(u)
             db.commit()

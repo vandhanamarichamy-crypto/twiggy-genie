@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 from fastapi import HTTPException
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -160,11 +160,12 @@ class MCPToolClient:
     ) -> tuple[bool, dict[str, Any] | None, str | None]:
         assert self._remote_url is not None
         headers = {"Authorization": f"Bearer {self._bearer_token}"}
-        async with streamablehttp_client(self._remote_url, headers=headers) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                result = await session.call_tool(tool_name, arguments)
-                return _parse_mcp_result(result)
+        async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(30.0)) as http_client:
+            async with streamable_http_client(self._remote_url, http_client=http_client) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    result = await session.call_tool(tool_name, arguments)
+                    return _parse_mcp_result(result)
 
     async def _call_inprocess_async(
         self, tool_name: str, arguments: dict[str, Any]
@@ -173,18 +174,6 @@ class MCPToolClient:
         sub_app = _build_inprocess_app()
         url = f"http://internal{settings.mcp_server_path}"
         headers = {"Authorization": f"Bearer {self._bearer_token}"}
-
-        def _factory(
-            headers: dict[str, str] | None = None,
-            timeout: httpx.Timeout | None = None,
-            auth: httpx.Auth | None = None,
-        ) -> httpx.AsyncClient:
-            return httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=sub_app),
-                headers=headers,
-                timeout=timeout or httpx.Timeout(30.0),
-                auth=auth,
-            )
 
         # Ensure an active session manager exists for standalone in-process calls.
         from app.mcp import server as mcp_mod
@@ -204,23 +193,29 @@ class MCPToolClient:
         )
 
         if tg_active and not need_temp_lifespan:
-            async with streamablehttp_client(
-                url, headers=headers, httpx_client_factory=_factory
-            ) as (read, write, _):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tool_name, arguments)
-                    return _parse_mcp_result(result)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=sub_app),
+                headers=headers,
+                timeout=httpx.Timeout(30.0),
+            ) as http_client:
+                async with streamable_http_client(url, http_client=http_client) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        result = await session.call_tool(tool_name, arguments)
+                        return _parse_mcp_result(result)
 
         # Standalone fallback (e.g., unit test invoking graph directly without server lifespan).
         async with get_mcp_lifespan_context():
-            async with streamablehttp_client(
-                url, headers=headers, httpx_client_factory=_factory
-            ) as (read, write, _):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tool_name, arguments)
-                    return _parse_mcp_result(result)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=sub_app),
+                headers=headers,
+                timeout=httpx.Timeout(30.0),
+            ) as http_client:
+                async with streamable_http_client(url, http_client=http_client) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        result = await session.call_tool(tool_name, arguments)
+                        return _parse_mcp_result(result)
 
     def call_tool(
         self, tool_name: str, arguments: dict[str, Any] | None = None
