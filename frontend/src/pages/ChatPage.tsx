@@ -627,7 +627,7 @@ export function ChatPage() {
                   {m.role === 'assistant' && m.restaurants && m.restaurants.length > 0 && (
                     <div className="pl-1">
                       <p className="mb-1.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-stone-400">
-                        <Store className="h-3 w-3" /> Restaurants ({m.restaurants.length})
+                        <Store className="h-3 w-3" /> Restaurants ({Math.min(4, m.restaurants.length)})
                       </p>
                       <div className="grid gap-2 sm:grid-cols-2">
                         {m.restaurants.slice(0, 4).map((r) => (

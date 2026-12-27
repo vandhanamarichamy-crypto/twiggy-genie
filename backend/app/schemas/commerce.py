@@ -135,6 +135,7 @@ class CartResponse(BaseModel):
 class PreviewOrderRequest(BaseModel):
     delivery_address: str | None = Field(default=None, max_length=400)
     delivery_city: str | None = Field(default=None, max_length=80)
+    max_total_budget: float | None = Field(default=None, ge=0)
 
 
 class OrderPreviewResponse(BaseModel):
@@ -149,6 +150,7 @@ class OrderPreviewResponse(BaseModel):
     subtotal: float
     delivery_fee: float
     total_amount: float
+    max_total_budget: float | None = None
     requires_extra_confirmation: bool
     extra_confirmation_message: str | None = None
     cart_hash: str

@@ -1,6 +1,6 @@
 # Twiggy Genie — Feature Status
 
-Status as of Phase 8 verification. Items are classified honestly based on actual automated tests and live checks.
+Status updated **2026-12-27** after the competition readiness pass (budget enforcement, multi-turn constraint merging, Safe Picks personalization, and public/authenticated navigation separation). Items are classified honestly based on actual automated tests and measured runs.
 
 ## Implemented & Tested (Automated)
 
@@ -31,10 +31,9 @@ Status as of Phase 8 verification. Items are classified honestly based on actual
 
 | Feature | Why Pending |
 | --- | --- |
-| Live Gemini Flash reasoning | Current `.env` API key returns `403 CONSUMER_SUSPENDED` on project `325425720148`. Fallback works cleanly; replace key with an active Google AI Studio key to verify live Gemini turns. |
-| Interactive Chrome UI clicks, mobile viewport & Voice STT/TTS | Chrome remote debugging (`DevToolsActivePort`) was unavailable on this machine. Follow the manual browser checklist in the Phase 8 report. |
-| Neon PostgreSQL runtime verification | Code supports `postgresql+psycopg://` with `pool_pre_ping=True`, but tests ran against SQLite fallback until a Neon URL is configured. |
-| Public deployment (Render + Vercel + Neon) | Blueprints (`render.yaml`, `frontend/vercel.json`) and docs are ready; services have not yet been deployed. |
+| Live Gemini Flash (`gemini-3.5-flash-lite`) reasoning | Verified live on `test_agent.py` (8/8 passed) and `evaluation/run_eval.py` (18/40 live Gemini, 22/40 HTTP 429 transient rate-limit fallbacks with 0 violations during rapid back-to-back burst). |
+| Interactive Chrome UI clicks, mobile viewport & Voice STT/TTS | Automated headless Chrome DevTools (`DevToolsActivePort`) was unavailable in this session; manual browser walkthrough recommended before final demo. |
+| Neon PostgreSQL & deployed live verification | Code supports `postgresql+psycopg://` with `pool_pre_ping=True`, and blueprints (`render.yaml`, `frontend/vercel.json`) are configured. Local automated tests ran against isolated SQLite DBs; verify live production after pushing these changes. |
 
 ## Not Implemented (Out of P0/P1 Scope)
 

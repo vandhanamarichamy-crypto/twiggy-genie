@@ -273,6 +273,7 @@ def view_cart() -> dict[str, Any]:
 def preview_order(
     delivery_address: str | None = None,
     delivery_city: str | None = None,
+    max_total_budget: float | None = None,
 ) -> dict[str, Any]:
     return _run_commerce_tool(
         lambda db, user: commerce.preview_order(
@@ -280,6 +281,7 @@ def preview_order(
             user=user,
             delivery_address=delivery_address,
             delivery_city=delivery_city,
+            max_total_budget=max_total_budget,
         )
     )
 

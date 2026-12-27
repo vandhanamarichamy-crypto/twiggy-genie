@@ -86,7 +86,9 @@ npm run dev
 Open `http://127.0.0.1:5173`.
 
 ### 4. Safe demo login
-We do not hardcode privileged passwords into the repo. Create your own demo account at `/signup` (for example: `demo@example.com`, Vegetarian, Peanut allergen, Bengaluru, ₹500 budget), **or** issue a fresh isolated competition eval token:
+- **Public Judge Demo Account (no admin privileges):** Available directly through the **Judge Demo Account** section on `/login` (and documented under **Try Twiggy Genie** on `/project-walkthrough`). It is seeded idempotently as a normal isolated user account.
+- **Or create your own account** at `/signup` (email + password, followed by guided preference onboarding).
+- **Or issue a fresh isolated competition eval token:**
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/eval/token" `
@@ -120,16 +122,18 @@ Reports are saved to [evaluation/eval_report.json](evaluation/eval_report.json) 
 
 ---
 
-## Latest Verified Results
+## Latest Verified Results (2026-12-27)
 
-- **Backend, MCP & Agent pytest suite:** **57 tests passed** (`test_auth`, `test_commerce`, `test_mcp`, `test_agent`, `test_gemini_reliability`).
-- **40-intent end-to-end evaluation (`evaluation/run_eval.py`):**
+- **Backend, MCP, Agent & Safety pytest suite:** **185 tests passed** (`0` failed; includes real protocol-level MCP tests in `test_mcp.py`, 20 internal competition-readiness scenarios in `test_competition_readiness.py`, 6 Safe Picks personalization tests in `test_safe_picks_personalization.py`, food-safety audit, idly/dosa discovery, and QA bug regressions).
+- **40-intent end-to-end evaluation (`evaluation/run_eval.py`, `2026-12-27T06:32:31Z`):**
   - **40/40 passed (100.0%)**, `0` failed, `0` skipped, **`0` guardrail violations**.
-  - **32 cases used live Gemini (`gemini-3.5-flash-lite`)** and **8 cases used `deterministic_fallback`**.
-  - **0 JSON/intent parsing failures** (native `response_mime_type="application/json"` + `response_schema` enabled).
-  - All 8 fallbacks were caused by transient external **Google API HTTP 503** responses (`api_error:http_503`), handled safely with zero violations.
-- **Avg MCP tool calls / intent:** `1.98` | **Avg latency:** `4,035.50 ms` | **P95 latency:** `9,351.59 ms`
-- **Frontend production build (`npm run build`):** passes cleanly (`0` TypeScript/Vite errors).
+  - **13 unique intent texts**, **27 repeated template instances** from `dataset/intents.json`.
+  - **18 cases used live Gemini (`gemini-3.5-flash-lite`)** and **22 cases used `deterministic_fallback`** due to transient Google API **HTTP 429** rate limits during rapid back-to-back evaluation (`api_error:http_429`), handled safely with zero violations.
+- **Avg MCP tool calls / intent:** `0.45` | **Avg `commerce_api` calls / intent:** `0.72`
+- **Avg latency:** `1,405.79 ms` | **P95 latency:** `4,112.63 ms` | **Min:** `285.9 ms` | **Max:** `10,828.03 ms`
+- **Frontend:** `node --test tests/navigation.test.ts` (**3/3 passed**) and `npm run build` (`tsc -b && vite build`, `0` errors).
+
+*(See [COMPETITION_READINESS_REPORT.md](COMPETITION_READINESS_REPORT.md) for full root-cause analysis, budget/multi-turn behavior, MCP compliance notes, and walkthrough prep.)*
 
 ---
 

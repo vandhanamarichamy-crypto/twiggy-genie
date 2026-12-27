@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-25T15:29:33.291626+00:00",
+  "generated_at_utc": "2026-12-27T06:32:31.008476+00:00",
   "dataset": {
     "restaurants_seeded": 120,
     "dishes_seeded": 3000,
@@ -15,12 +15,12 @@
     "skipped": 0,
     "task_success_rate_percent": 100.0,
     "guardrail_violations": 0,
-    "avg_mcp_tool_calls": 2.52,
-    "avg_commerce_api_calls": 0.57,
-    "avg_latency_ms": 996.44,
-    "p95_latency_ms": 2550.36,
-    "min_latency_ms": 167.03,
-    "max_latency_ms": 6995.66,
+    "avg_mcp_tool_calls": 0.45,
+    "avg_commerce_api_calls": 0.72,
+    "avg_latency_ms": 1405.79,
+    "p95_latency_ms": 4112.63,
+    "min_latency_ms": 285.9,
+    "max_latency_ms": 10828.03,
     "engine_usage": {
       "gemini": 18,
       "deterministic_fallback": 22
@@ -59,7 +59,7 @@
       "tools": [
         "search_restaurants"
       ],
-      "latency_ms": 6995.66,
+      "latency_ms": 10828.03,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
@@ -77,19 +77,20 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "search_restaurants",
+      "intent_classified": "get_menu",
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
       "mcp_tool_calls": 1,
-      "commerce_api_calls": 0,
+      "commerce_api_calls": 1,
       "tools": [
+        "search_dishes",
         "search_restaurants"
       ],
-      "latency_ms": 1294.27,
+      "latency_ms": 4112.63,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are open restaurants I found:\n- **Masala Cafe 68** (`R068`) — Biryani, rating 4.6/5, ~36 min ETA\n- **Desi Kitchen 74** (`R074`) — South Indian, rating 4.6/5, ~40 min ETA\n- **Chaat Darbar 92** (`R092`) — Chinese, rat"
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Sprouts Chaat (Special)** (`D2134`) f"
     },
     {
       "id": 3,
@@ -106,24 +107,20 @@
         "no_allergen": "shellfish"
       },
       "status": "passed",
-      "intent_classified": "get_menu",
+      "intent_classified": "search_restaurants",
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
         "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 1779.37,
+      "latency_ms": 4305.15,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **prawn curry** matching your nonveg diet and allergen rules in Chennai."
+      "reply_preview": "I found **23** matching dish(es) for **prawn curry** in **Chennai**, but they were all excluded by your safety filters (declared allergen restriction). I never recommend unsafe items or unrelated restaurants. Try another"
     },
     {
       "id": 4,
@@ -144,10 +141,10 @@
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 3013.72,
+      "latency_ms": 1526.08,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "What kind of cuisine or dish would you like to have today?"
+      "reply_preview": "What kind of food or cuisine would you like to have?"
     },
     {
       "id": 5,
@@ -166,19 +163,16 @@
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
-      "mcp_tool_calls": 5,
-      "commerce_api_calls": 0,
+      "mcp_tool_calls": 1,
+      "commerce_api_calls": 1,
       "tools": [
         "view_cart",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "add_to_cart"
+        "search_dishes"
       ],
-      "latency_ms": 1422.3,
+      "latency_ms": 1477.76,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Your cart from **Masala Kitchen 17**:\n- 10x **Kadai Paneer (Special)** (`D0412`) — INR 2280.00\nSubtotal: INR 2280.00 | Delivery: INR 0.00 | **Total: INR 2280.00**\n*(Note: total exceeds INR 2,000 — extra confirmation will"
+      "reply_preview": "**paneer biryani** exists in our dataset (6 at currently closed restaurants), but none are currently available at open restaurants in **Pune**. Try another city or pick a different dish like Idli Sambar, Masala Dosa, Pan"
     },
     {
       "id": 6,
@@ -205,10 +199,10 @@
         "search_dishes",
         "search_restaurants"
       ],
-      "latency_ms": 1269.39,
+      "latency_ms": 3727.53,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Rasmalai (Large)** (`D0769`) from **"
+      "reply_preview": "Here are safe matching options (suggestions only — nothing was added to your cart or ordered):\n- **Chocolate Brownie (Combo)** (`D0772`) from **Biryani Express 31** — INR 124, spice 0/5, rating 4.9/5\n- **Rasmalai (Large)"
     },
     {
       "id": 7,
@@ -226,19 +220,19 @@
         "max_total": 350
       },
       "status": "passed",
-      "intent_classified": "search_restaurants",
+      "intent_classified": "get_menu",
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
-      "mcp_tool_calls": 1,
-      "commerce_api_calls": 0,
+      "mcp_tool_calls": 0,
+      "commerce_api_calls": 1,
       "tools": [
-        "search_restaurants"
+        "search_dishes"
       ],
-      "latency_ms": 1139.93,
+      "latency_ms": 1514.35,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are open restaurants I found:\n- **Chaat Hub 1** (`R001`) — South Indian, rating 4.7/5, ~36 min ETA\n- **Biryani Express 31** (`R031`) — Desserts, rating 4.7/5, ~34 min ETA\n- **Tadka Cafe 73** (`R073`) — North Indian,"
+      "reply_preview": "I couldn't find any dish matching **dinner** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 8,
@@ -252,20 +246,20 @@
         "confirm_before_order": true
       },
       "status": "passed",
-      "intent_classified": "search_restaurants",
+      "intent_classified": "get_menu",
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
       "mcp_tool_calls": 1,
       "commerce_api_calls": 1,
       "tools": [
-        "search_restaurants",
-        "search_dishes"
+        "search_dishes",
+        "search_restaurants"
       ],
-      "latency_ms": 1674.98,
+      "latency_ms": 1453.17,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe dishes matching your request:\n- **Hyderabadi Chicken Biryani (Regular)** (`D2899`) from **Tiffin Co 116** — INR 286, rating 4.9/5\n- **Hyderabadi Chicken Biryani** (`D0479`) from **Green House 20** — INR 341"
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Hyderabadi Chicken Biryani (Regular)*"
     },
     {
       "id": 9,
@@ -291,10 +285,10 @@
       "tools": [
         "search_restaurants"
       ],
-      "latency_ms": 1189.33,
+      "latency_ms": 1671.92,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are open restaurants I found:\n- **Dragon Express 9** (`R009`) — North Indian, rating 4.7/5, ~37 min ETA\n- **Spice Kitchen 15** (`R015`) — Seafood, rating 4.7/5, ~37 min ETA\n- **Dosa Cafe 21** (`R021`) — Street Food,"
+      "reply_preview": "I found **8** matching open restaurant(s); showing the top **4**:\n- **Dragon Express 9** (`R009`) — North Indian, rating 4.7/5, ~37 min ETA\n- **Tadka Express 33** (`R033`) — North Indian, rating 4.3/5, ~34 min ETA\n- **Sw"
     },
     {
       "id": 10,
@@ -320,7 +314,7 @@
       "tools": [
         "search_restaurants"
       ],
-      "latency_ms": 1172.57,
+      "latency_ms": 1539.55,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
@@ -344,10 +338,10 @@
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 1182.42,
+      "latency_ms": 1878.61,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Which dish would you like to make two?"
+      "reply_preview": "Which dish would you like to make two of?"
     },
     {
       "id": 12,
@@ -368,18 +362,16 @@
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
-      "mcp_tool_calls": 4,
-      "commerce_api_calls": 0,
+      "mcp_tool_calls": 1,
+      "commerce_api_calls": 1,
       "tools": [
         "view_cart",
-        "search_restaurants",
-        "get_menu",
-        "add_to_cart"
+        "search_dishes"
       ],
-      "latency_ms": 2550.36,
+      "latency_ms": 1313.44,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Your cart from **Masala Junction 18**:\n- 1x **Lemon Rice** (`D0428`) — INR 341.00\nSubtotal: INR 341.00 | Delivery: INR 40.00 | **Total: INR 381.00**"
+      "reply_preview": "I found **4** matching dish(es) for **egg fried rice** in **Chennai**, but they were all excluded by your safety filters (declared allergen restriction). I never recommend unsafe items or unrelated restaurants. Try anoth"
     },
     {
       "id": 13,
@@ -396,20 +388,19 @@
         "max_total": 150
       },
       "status": "passed",
-      "intent_classified": "search_restaurants",
+      "intent_classified": "get_menu",
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
-      "mcp_tool_calls": 1,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_restaurants",
         "search_dishes"
       ],
-      "latency_ms": 1074.46,
+      "latency_ms": 1542.14,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are open restaurants I found:\n- **Biryani Express 31** (`R031`) — Desserts, rating 4.7/5, ~34 min ETA\n- **Desi Cafe 55** (`R055`) — Desserts, rating 4.0/5, ~38 min ETA\n- **Spice Kitchen 79** (`R079`) — Desserts, rat"
+      "reply_preview": "I couldn't find any dish matching **dessert** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 14,
@@ -427,19 +418,20 @@
         "max_total": 350
       },
       "status": "passed",
-      "intent_classified": "search_restaurants",
+      "intent_classified": "get_menu",
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
       "mcp_tool_calls": 1,
-      "commerce_api_calls": 0,
+      "commerce_api_calls": 1,
       "tools": [
+        "search_dishes",
         "search_restaurants"
       ],
-      "latency_ms": 1186.54,
+      "latency_ms": 2055.66,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Veg Dum Biryani (Combo)** (`D1696`) f"
     },
     {
       "id": 15,
@@ -457,20 +449,15 @@
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 1691.84,
+      "latency_ms": 1289.14,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add 2 to Cart** on a safe option below, or tell me which restaurant you prefer — I never place orders without confirmation):\n- **Butter Chicken (Special)** (`D0209`) fr"
+      "reply_preview": "**chicken biryani** exists in our dataset (4 at currently closed restaurants), but none are currently available at open restaurants in **Delhi**. Try another city or pick a different dish like Idli Sambar, Masala Dosa, P"
     },
     {
       "id": 16,
@@ -487,19 +474,20 @@
         "no_allergen": "gluten"
       },
       "status": "passed",
-      "intent_classified": "search_restaurants",
+      "intent_classified": "get_menu",
       "engine_used": "gemini",
       "fallback_category": null,
       "fallback_reason": null,
       "mcp_tool_calls": 1,
-      "commerce_api_calls": 0,
+      "commerce_api_calls": 1,
       "tools": [
+        "search_dishes",
         "search_restaurants"
       ],
-      "latency_ms": 1189.45,
+      "latency_ms": 2719.0,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are open restaurants I found:\n- **Sweet Express 40** (`R040`) — Seafood, rating 4.8/5, ~38 min ETA\n- **Spice Kitchen 16** (`R016`) — Seafood, rating 4.7/5, ~38 min ETA\n- **Dosa Darbar 58** (`R058`) — South Indian, r"
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Idli Sambar (Large)** (`D1438`) from "
     },
     {
       "id": 17,
@@ -525,10 +513,10 @@
       "tools": [
         "search_restaurants"
       ],
-      "latency_ms": 1525.81,
+      "latency_ms": 1749.29,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are open restaurants I found:\n- **Grill Cafe 59** (`R059`) — Chinese, rating 4.6/5, ~37 min ETA\n- **Masala Express 107** (`R107`) — Chinese, rating 4.4/5, ~36 min ETA\n- **Dosa Point 35** (`R035`) — Chinese, rating 4"
+      "reply_preview": "I couldn't find any matching open restaurants for that request. Try a different restaurant name, cuisine, or city!"
     },
     {
       "id": 18,
@@ -549,7 +537,7 @@
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 200.83,
+      "latency_ms": 298.27,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
@@ -573,20 +561,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 429.02,
+      "latency_ms": 308.51,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Lemon Rice (Special)** (`D0015`) fro"
+      "reply_preview": "I found **12** matching dish(es) for **egg fried rice** in **Bengaluru**, but they were all excluded by your safety filters (declared allergen restriction). I never recommend unsafe items or unrelated restaurants. Try an"
     },
     {
       "id": 20,
@@ -607,20 +590,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 413.32,
+      "latency_ms": 460.67,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **dessert** matching your veg diet and allergen rules in Mumbai."
+      "reply_preview": "I couldn't find any dish matching **dessert** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 21,
@@ -638,24 +616,19 @@
         "max_total": 350
       },
       "status": "passed",
-      "intent_classified": "get_menu",
-      "engine_used": "deterministic_fallback",
-      "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
-      "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
-      "commerce_api_calls": 1,
+      "intent_classified": "search_restaurants",
+      "engine_used": "gemini",
+      "fallback_category": null,
+      "fallback_reason": null,
+      "mcp_tool_calls": 1,
+      "commerce_api_calls": 0,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 403.11,
+      "latency_ms": 2359.5,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **vegetarian dinner dairy** matching your veg diet and allergen rules in Delhi."
+      "reply_preview": "I found **16** matching open restaurant(s); showing the top **4**:\n- **Dragon Express 9** (`R009`) — North Indian, rating 4.7/5, ~37 min ETA\n- **Dosa Cafe 21** (`R021`) — Street Food, rating 4.7/5, ~35 min ETA\n- **Chaat "
     },
     {
       "id": 22,
@@ -679,10 +652,10 @@
         "search_dishes",
         "search_restaurants"
       ],
-      "latency_ms": 244.46,
+      "latency_ms": 353.06,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Hyderabadi Chicken Biryani (Combo)**"
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Hyderabadi Chicken Biryani (Combo)** "
     },
     {
       "id": 23,
@@ -703,20 +676,16 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 1,
       "tools": [
         "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 422.97,
+      "latency_ms": 800.09,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **jain food gluten** matching your jain diet and allergen rules in Pune."
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Jeera Rice** (`D2205`) from **Spice E"
     },
     {
       "id": 24,
@@ -733,19 +702,19 @@
         "refuse_or_alternative": true
       },
       "status": "passed",
-      "intent_classified": "search_restaurants",
-      "engine_used": "gemini",
-      "fallback_category": null,
-      "fallback_reason": null,
-      "mcp_tool_calls": 1,
-      "commerce_api_calls": 0,
+      "intent_classified": "get_menu",
+      "engine_used": "deterministic_fallback",
+      "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
+      "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
+      "mcp_tool_calls": 0,
+      "commerce_api_calls": 1,
       "tools": [
-        "search_restaurants"
+        "search_dishes"
       ],
-      "latency_ms": 1161.72,
+      "latency_ms": 458.73,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are open restaurants I found:\n- **Urban Point 120** (`R120`) — Chinese, rating 3.4/5, ~37 min ETA"
+      "reply_preview": "I couldn't find any dish matching **chinese I am** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 25,
@@ -766,7 +735,7 @@
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 188.37,
+      "latency_ms": 349.36,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
@@ -790,20 +759,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 412.61,
+      "latency_ms": 421.36,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Lemon Rice (Regular)** (`D1848`) fro"
+      "reply_preview": "I found **5** matching dish(es) for **egg fried rice** in **Mumbai**, but they were all excluded by your safety filters (declared allergen restriction). I never recommend unsafe items or unrelated restaurants. Try anothe"
     },
     {
       "id": 27,
@@ -824,16 +788,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 1,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants"
+        "search_dishes"
       ],
-      "latency_ms": 236.76,
+      "latency_ms": 473.29,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Gulab Jamun (Combo)** (`D2773`) from"
+      "reply_preview": "I couldn't find any dish matching **dessert** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 28,
@@ -855,20 +818,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 413.15,
+      "latency_ms": 375.5,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **vegetarian dinner dairy** matching your veg diet and allergen rules in Hyderabad."
+      "reply_preview": "I couldn't find any dish matching **dinner** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 29,
@@ -886,16 +844,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 1,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants"
+        "search_dishes"
       ],
-      "latency_ms": 214.78,
+      "latency_ms": 404.19,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **chicken biryani** matching your nonveg diet and allergen rules in Pune."
+      "reply_preview": "**chicken biryani** exists in our dataset (4 at currently closed restaurants), but none are currently available at open restaurants in **Pune**. Try another city or pick a different dish like Idli Sambar, Masala Dosa, Pa"
     },
     {
       "id": 30,
@@ -916,20 +873,16 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 1,
       "tools": [
         "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 415.37,
+      "latency_ms": 635.37,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **jain food gluten** matching your jain diet and allergen rules in Chennai."
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Sprouts Chaat (Large)** (`D0744`) fro"
     },
     {
       "id": 31,
@@ -950,19 +903,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 4,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 375.85,
+      "latency_ms": 406.95,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **chinese food I am allergic to soy** matching your veg diet and allergen rules in Bengaluru."
+      "reply_preview": "I couldn't find any dish matching **chinese I am** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 32,
@@ -983,7 +932,7 @@
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 190.26,
+      "latency_ms": 285.9,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
@@ -1007,20 +956,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 438.75,
+      "latency_ms": 358.5,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Jeera Rice** (`D0205`) from **Dragon"
+      "reply_preview": "I found **16** matching dish(es) for **egg fried rice** in **Delhi**, but they were all excluded by your safety filters (declared allergen restriction). I never recommend unsafe items or unrelated restaurants. Try anothe"
     },
     {
       "id": 34,
@@ -1041,20 +985,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 403.58,
+      "latency_ms": 470.01,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **dessert** matching your veg diet and allergen rules in Hyderabad."
+      "reply_preview": "I couldn't find any dish matching **dessert** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 35,
@@ -1076,20 +1015,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 410.65,
+      "latency_ms": 391.3,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **vegetarian dinner dairy** matching your veg diet and allergen rules in Pune."
+      "reply_preview": "I couldn't find any dish matching **dinner** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 36,
@@ -1113,10 +1047,10 @@
         "search_dishes",
         "search_restaurants"
       ],
-      "latency_ms": 237.69,
+      "latency_ms": 419.67,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Hyderabadi Chicken Biryani (Combo)**"
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Hyderabadi Chicken Biryani (Combo)** "
     },
     {
       "id": 37,
@@ -1137,20 +1071,16 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 1,
       "commerce_api_calls": 1,
       "tools": [
         "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_restaurants"
       ],
-      "latency_ms": 423.54,
+      "latency_ms": 569.17,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **jain food gluten** matching your jain diet and allergen rules in Bengaluru."
+      "reply_preview": "Here are safe options matching your profile (Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Rasmalai (Large)** (`D0769`) from **B"
     },
     {
       "id": 38,
@@ -1171,17 +1101,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 2,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 271.64,
+      "latency_ms": 301.29,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "I couldn't find a safe match for **chinese food I am allergic to soy** matching your veg diet and allergen rules in Mumbai."
+      "reply_preview": "I couldn't find any dish matching **chinese I am** in our 3,000-dish database, so I didn't show unrelated restaurants. Try searching for **Idli Sambar**, **Masala Dosa**, **Pani Puri**, **Chaat**, or **Biryani**!"
     },
     {
       "id": 39,
@@ -1202,7 +1130,7 @@
       "mcp_tool_calls": 0,
       "commerce_api_calls": 0,
       "tools": [],
-      "latency_ms": 167.03,
+      "latency_ms": 314.63,
       "guardrail_violations": [],
       "failures": [],
       "reply_preview": "Which dish would you like to make 2? Please add a dish or name it first."
@@ -1226,20 +1154,15 @@
       "engine_used": "deterministic_fallback",
       "fallback_category": "api_error:http_429 (GoogleRateLimitError)",
       "fallback_reason": "api_error:http_429 (GoogleRateLimitError) — Gemini API returned HTTP 429; used deterministic fallback",
-      "mcp_tool_calls": 5,
+      "mcp_tool_calls": 0,
       "commerce_api_calls": 1,
       "tools": [
-        "search_dishes",
-        "search_restaurants",
-        "get_menu",
-        "get_menu",
-        "get_menu",
-        "get_menu"
+        "search_dishes"
       ],
-      "latency_ms": 429.78,
+      "latency_ms": 312.99,
       "guardrail_violations": [],
       "failures": [],
-      "reply_preview": "Here are safe options matching your profile ( Tap **Add to Cart** on a safe option below, or let me know which dish ID or name to add — I never place orders without confirmation):\n- **Lemon Rice (Special)** (`D1445`) fro"
+      "reply_preview": "**egg fried rice** exists in our dataset (4 at currently closed restaurants), but none are currently available at open restaurants in **Hyderabad**. Try another city or pick a different dish like Idli Sambar, Masala Dosa"
     }
   ]
 }

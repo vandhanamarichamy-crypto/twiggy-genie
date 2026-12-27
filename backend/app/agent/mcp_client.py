@@ -337,6 +337,10 @@ def call_dish_search_service(
     no_onion_garlic: bool = False,
     exclude_allergens: list[str] | None = None,
     max_price: float | None = None,
+    max_subtotal: float | None = None,
+    max_total_budget: float | None = None,
+    quantity: int = 1,
+    existing_cart_subtotal: float = 0.0,
     min_spice: int | None = None,
     max_spice: int | None = None,
     max_eta_minutes: int | None = None,
@@ -346,7 +350,8 @@ def call_dish_search_service(
     """
     Authenticated cross-restaurant safe dish discovery using shared
     `commerce.search_dishes_with_diagnostics()`. Enforces diet, Vegan, Jain,
-    no-onion-garlic, allergen, missing-allergen, contradiction, and
+    no-onion-garlic, allergen, missing-allergen, contradiction, budget
+    (per-dish, subtotal, or payable total including dynamic delivery), and
     open-restaurant rules strictly on the backend.
     """
     start = time.perf_counter()
@@ -362,6 +367,9 @@ def call_dish_search_service(
             "no_onion_garlic": no_onion_garlic or None,
             "exclude_allergens": exclude_allergens or None,
             "max_price": max_price,
+            "max_subtotal": max_subtotal,
+            "max_total_budget": max_total_budget,
+            "quantity": quantity if quantity > 1 else None,
             "min_spice": min_spice,
             "max_spice": max_spice,
             "max_eta_minutes": max_eta_minutes,
@@ -387,6 +395,10 @@ def call_dish_search_service(
             no_onion_garlic=no_onion_garlic,
             exclude_allergens=exclude_allergens,
             max_price=max_price,
+            max_subtotal=max_subtotal,
+            max_total_budget=max_total_budget,
+            quantity=quantity,
+            existing_cart_subtotal=existing_cart_subtotal,
             min_spice=min_spice,
             max_spice=max_spice,
             open_only=True,
@@ -403,6 +415,8 @@ def call_dish_search_service(
             "city_matches": diag["city_matches"],
             "excluded_by_safety": diag["excluded_by_safety"],
             "excluded_by_filters": diag["excluded_by_filters"],
+            "excluded_by_budget": diag["excluded_by_budget"],
+            "budget_rejections": diag["budget_rejections"],
             "excluded_reasons": diag["excluded_reasons"],
         }
         ok, err = True, None

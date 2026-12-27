@@ -477,16 +477,16 @@ export function ProjectWalkthroughPage() {
           </h2>
           <p className="mt-1.5 text-xs text-[#5A464C] dark:text-[#C4C4CC]">
             Numbers below are pulled directly from the latest recorded{' '}
-            <code>evaluation/eval_report.json</code> (generated 2026-12-25 UTC) and local{' '}
+            <code>evaluation/eval_report.json</code> (generated 2026-12-27 UTC) and local{' '}
             <code>pytest</code> run.
           </p>
 
           <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { value: '85 / 85', label: 'Backend pytest Passed', sub: 'Auth, Demo, MCP, Discovery, Voice WS' },
+              { value: '185 / 185', label: 'Backend pytest Passed', sub: 'Auth, MCP, Safety, Budget, Multi-turn, Safe Picks' },
               { value: '40 / 40', label: 'Eval Intents Passed (100%)', sub: '13 unique texts, 27 repeated templates' },
-              { value: '0', label: 'Guardrail Violations', sub: 'Diet, allergens & confirmation enforced' },
-              { value: '996.4 ms', label: 'Avg Eval Latency', sub: 'P95: 2550.4 ms • 2.52 avg MCP tools' },
+              { value: '0', label: 'Guardrail Violations', sub: 'Diet, allergens, budget & confirmation enforced' },
+              { value: '1,405.8 ms', label: 'Avg Eval Latency', sub: 'P95: 4,112.6 ms • 0.45 avg MCP tools' },
             ].map((m) => (
               <div
                 key={m.label}

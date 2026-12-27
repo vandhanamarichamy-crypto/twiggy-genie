@@ -103,6 +103,86 @@ def compute_delivery_fee(subtotal: float) -> float:
     return round(float(settings.delivery_fee_inr), 2)
 
 
+def calculate_payable_total(
+    subtotal: float,
+    *,
+    existing_cart_subtotal: float = 0.0,
+) -> dict[str, float]:
+    """
+    Single source of truth for dynamic pricing across discovery, recommendations,
+    chat, REST commerce, and MCP order validation.
+
+    Never hardcodes ₹40 or subtracts a fixed fee from budgets — always delegates
+    to `compute_delivery_fee()` using configured threshold & fee settings.
+    """
+    combined_subtotal = round(max(0.0, float(existing_cart_subtotal) + float(subtotal)), 2)
+    delivery_fee = compute_delivery_fee(combined_subtotal)
+    total_amount = round(combined_subtotal + delivery_fee, 2)
+    threshold = float(settings.free_delivery_threshold_inr)
+    free_remaining = round(max(0.0, threshold - combined_subtotal), 2) if delivery_fee > 0 else 0.0
+    return {
+        "subtotal": combined_subtotal,
+        "delivery_fee": delivery_fee,
+        "total_amount": total_amount,
+        "free_delivery_threshold": threshold,
+        "free_delivery_remaining": free_remaining,
+    }
+
+
+def evaluate_budget_fit(
+    *,
+    unit_price: float,
+    quantity: int = 1,
+    existing_cart_subtotal: float = 0.0,
+    budget_scope: str | None = None,
+    max_price: float | None = None,
+    max_subtotal: float | None = None,
+    max_total_budget: float | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """
+    Evaluate affordability using explicit budget scope semantics:
+    - `dish` (`max_price`): individual dish price <= limit (delivery disclosed separately).
+    - `subtotal` (`max_subtotal`): combined item subtotal <= limit (delivery disclosed).
+    - `total_with_delivery` (`max_total_budget`): combined subtotal + dynamic delivery <= limit (inclusive).
+    """
+    qty = max(1, int(quantity))
+    item_subtotal = round(float(unit_price) * qty, 2)
+    pricing = calculate_payable_total(item_subtotal, existing_cart_subtotal=existing_cart_subtotal)
+    info: dict[str, Any] = {
+        "unit_price": round(float(unit_price), 2),
+        "quantity": qty,
+        "item_subtotal": item_subtotal,
+        **pricing,
+        "budget_scope": budget_scope,
+        "within_budget": True,
+        "reason": None,
+    }
+
+    if max_price is not None and float(unit_price) > float(max_price):
+        info["within_budget"] = False
+        info["reason"] = (
+            f"dish price ₹{unit_price:.0f} exceeds your per-dish limit of ₹{float(max_price):.0f}"
+        )
+        return False, info
+
+    if max_subtotal is not None and pricing["subtotal"] > float(max_subtotal):
+        info["within_budget"] = False
+        info["reason"] = (
+            f"subtotal ₹{pricing['subtotal']:.0f} exceeds your ₹{float(max_subtotal):.0f} subtotal limit"
+        )
+        return False, info
+
+    if max_total_budget is not None and pricing["total_amount"] > float(max_total_budget):
+        info["within_budget"] = False
+        info["reason"] = (
+            f"₹{pricing['subtotal']:.0f} + ₹{pricing['delivery_fee']:.0f} delivery = "
+            f"₹{pricing['total_amount']:.0f}, which exceeds your ₹{float(max_total_budget):.0f} total budget"
+        )
+        return False, info
+
+    return True, info
+
+
 def _to_eta_schema(
     prep_minutes: int,
     restaurant: Restaurant,
@@ -616,6 +696,10 @@ def search_dishes_with_diagnostics(
     no_onion_garlic: bool = False,
     exclude_allergens: list[str] | None = None,
     max_price: float | None = None,
+    max_subtotal: float | None = None,
+    max_total_budget: float | None = None,
+    quantity: int = 1,
+    existing_cart_subtotal: float = 0.0,
     max_prep_minutes: int | None = None,
     min_rating: float | None = None,
     min_spice: int | None = None,
@@ -629,6 +713,8 @@ def search_dishes_with_diagnostics(
     """Search dishes across restaurants using centralized fail-closed validation.
 
     Never relaxes dietary, Vegan, Jain, onion/garlic, allergen, or missing-allergen guardrails.
+    Supports explicit per-dish (`max_price`), subtotal (`max_subtotal`), and payable total
+    including dynamic delivery (`max_total_budget`) enforcement.
     """
     clean_city = _clean_city_or_422(city)
     clean_diet = _clean_diet_or_422(veg_type)
@@ -668,6 +754,8 @@ def search_dishes_with_diagnostics(
     results: list[DishResponse] = []
     excluded_by_safety = 0
     excluded_by_filters = 0
+    excluded_by_budget = 0
+    budget_rejections: list[dict[str, Any]] = []
     safety_reason_flags: set[str] = set()
 
     for dish, rest in city_rows:
@@ -701,9 +789,28 @@ def search_dishes_with_diagnostics(
                 safety_reason_flags.add("food-safety guardrail")
             continue
 
-        if max_price is not None and float(dish.price) > float(max_price):
+        budget_ok, budget_info = evaluate_budget_fit(
+            unit_price=float(dish.price),
+            quantity=quantity,
+            existing_cart_subtotal=existing_cart_subtotal,
+            max_price=max_price,
+            max_subtotal=max_subtotal,
+            max_total_budget=max_total_budget,
+        )
+        if not budget_ok:
             excluded_by_filters += 1
+            excluded_by_budget += 1
+            if len(budget_rejections) < 5:
+                budget_rejections.append(
+                    {
+                        "dish_id": dish.id,
+                        "dish_name": dish.name,
+                        "restaurant_name": rest.name,
+                        **budget_info,
+                    }
+                )
             continue
+
         if max_prep_minutes is not None and dish.prep_minutes > int(max_prep_minutes):
             excluded_by_filters += 1
             continue
@@ -724,6 +831,9 @@ def search_dishes_with_diagnostics(
         if len(results) >= limit:
             break
 
+    # Sort closest-to-budget rejections first so users see the nearest real cost breakdown.
+    budget_rejections.sort(key=lambda b: float(b.get("total_amount") or 0.0))
+
     return {
         "dishes": results,
         "matched_terms": terms,
@@ -732,6 +842,8 @@ def search_dishes_with_diagnostics(
         "city_matches": city_matches,
         "excluded_by_safety": excluded_by_safety,
         "excluded_by_filters": excluded_by_filters,
+        "excluded_by_budget": excluded_by_budget,
+        "budget_rejections": budget_rejections,
         "excluded_reasons": sorted(safety_reason_flags),
     }
 
@@ -844,7 +956,22 @@ def _build_recommendation_explanation(
         parts.append(f"Fits your {dish_resp.cuisine} cuisine preference.")
 
     if effective_budget is not None and effective_budget > 0:
-        parts.append(f"Within your ₹{effective_budget:.0f} budget (₹{dish_resp.price:.0f}).")
+        pricing = calculate_payable_total(dish_resp.price)
+        if pricing["delivery_fee"] > 0:
+            if pricing["total_amount"] <= effective_budget:
+                parts.append(
+                    f"₹{dish_resp.price:.0f} dish + ₹{pricing['delivery_fee']:.0f} delivery = "
+                    f"₹{pricing['total_amount']:.0f} (within ₹{effective_budget:.0f} budget)."
+                )
+            else:
+                parts.append(
+                    f"Dish ₹{dish_resp.price:.0f} fits your ₹{effective_budget:.0f} dish preference "
+                    f"(+₹{pricing['delivery_fee']:.0f} delivery = ₹{pricing['total_amount']:.0f} total)."
+                )
+        else:
+            parts.append(
+                f"₹{dish_resp.price:.0f} with free delivery (within ₹{effective_budget:.0f} budget)."
+            )
     else:
         parts.append(f"₹{dish_resp.price:.0f} • Rated {dish_resp.rating}/5.")
 
@@ -1569,11 +1696,13 @@ def preview_order(
     user: User,
     delivery_address: str | None = None,
     delivery_city: str | None = None,
+    max_total_budget: float | None = None,
 ) -> OrderPreviewResponse:
     """
     Revalidate the cart and delivery destination, then generate a user-bound,
     expiring confirmation token containing a SHA-256 hash of the cart and
-    validated delivery destination.
+    validated delivery destination. Enforces explicit `max_total_budget`
+    (inclusive of dynamic delivery fee) when supplied.
     """
     cart, restaurant, cart_resp = _validate_cart_for_checkout(db, user)
     address, city = validate_delivery_destination(
@@ -1582,6 +1711,17 @@ def preview_order(
         delivery_address=delivery_address,
         delivery_city=delivery_city,
     )
+
+    clean_budget = round(float(max_total_budget), 2) if max_total_budget is not None else None
+    if clean_budget is not None and cart_resp.total_amount > clean_budget:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Order total exceeds your ₹{clean_budget:.0f} budget: "
+                f"items subtotal ₹{cart_resp.subtotal:.2f} + delivery ₹{cart_resp.delivery_fee:.2f} "
+                f"= ₹{cart_resp.total_amount:.2f} payable."
+            ),
+        )
 
     item_snapshot = [
         {
@@ -1620,6 +1760,7 @@ def preview_order(
             "restaurant_name": restaurant.name,
             "delivery_address": address,
             "delivery_city": city,
+            "max_total_budget": clean_budget,
             "items": item_snapshot,
         },
         cart_hash=cart_hash,
@@ -1648,6 +1789,7 @@ def preview_order(
         subtotal=cart_resp.subtotal,
         delivery_fee=cart_resp.delivery_fee,
         total_amount=cart_resp.total_amount,
+        max_total_budget=clean_budget,
         requires_extra_confirmation=high_value,
         extra_confirmation_message=extra_msg,
         cart_hash=cart_hash,
@@ -1768,6 +1910,17 @@ def place_order(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Your cart has changed since the preview. Please call preview_order again.",
+        )
+
+    snap_budget = conf.cart_snapshot.get("max_total_budget")
+    if snap_budget is not None and cart_resp.total_amount > float(snap_budget):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Order total exceeds your confirmed ₹{float(snap_budget):.0f} budget: "
+                f"subtotal ₹{cart_resp.subtotal:.2f} + delivery ₹{cart_resp.delivery_fee:.2f} "
+                f"= ₹{cart_resp.total_amount:.2f} payable."
+            ),
         )
 
     if conf.requires_extra_confirmation and not extra_confirmation:

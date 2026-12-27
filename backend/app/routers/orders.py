@@ -38,6 +38,7 @@ def preview_order(
         user=current_user,
         delivery_address=data.delivery_address,
         delivery_city=data.delivery_city,
+        max_total_budget=data.max_total_budget,
     )
 
 

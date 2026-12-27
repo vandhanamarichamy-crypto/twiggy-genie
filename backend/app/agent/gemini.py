@@ -80,6 +80,12 @@ class IntentClassification(BaseModel):
     dish_name: str | None = None
     quantity: int | None = None
     max_price: float | None = None
+    max_subtotal: float | None = None
+    max_total_budget: float | None = None
+    budget_scope: Literal["dish", "subtotal", "total_with_delivery", "per_person"] | None = None
+    people_count: int | None = None
+    per_person_budget: float | None = None
+    suggestions_only: bool = False
     max_eta_minutes: int | None = None
     min_spice: int | None = None
     max_spice: int | None = None
@@ -162,7 +168,7 @@ def _get_cached_llm(
                 "model": model,
                 "google_api_key": api_key,
                 "max_retries": 1,
-                "timeout": 20,
+                "timeout": 12,
             }
             if effective_temp is not None:
                 kwargs["temperature"] = effective_temp
@@ -344,6 +350,11 @@ def classify_intent_with_gemini(
             "For 'make it two'/'change it to one': if Memory has `last_dish_id`, set intent='modify_cart', "
             "action='set_quantity', quantity=<int>; if Memory has NO `last_dish_id`, set intent='clarify' "
             "and ask which dish. For 'remove that' set intent='modify_cart', action='remove', use_last=true. "
+            "Distinguish budget scopes: 'under ₹X each'/'per dish' -> budget_scope='dish', max_price=X; "
+            "'total including delivery'/'total budget' or bare 'under ₹X' -> budget_scope='total_with_delivery', max_total_budget=X; "
+            "'N people, ₹Y per person' -> budget_scope='per_person', people_count=N, per_person_budget=Y, max_total_budget=N*Y. "
+            "If the user says 'suggestions only', 'show options only', 'do not add anything or order', set suggestions_only=true and intent='get_menu' (never add_to_cart or preview_order). "
+            "For follow-ups like 'keep those same constraints, now max total ₹80', preserve active query/diet/allergens/city from Memory. "
             "Never place orders directly: use 'preview_order' when user says 'place my order' without a "
             "pending confirmation_id. For ambiguous requests like 'something nice' set intent='clarify' with a question."
         )
