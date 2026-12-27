@@ -46,7 +46,7 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantSummary }
             </h3>
             <p className="mt-0.5 flex items-center gap-1 text-xs text-stone-500">
               <MapPin className="h-3.5 w-3.5" />
-              {restaurant.city} • {priceMarks} • ID {restaurant.id}
+              {restaurant.city} • {priceMarks}
             </p>
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">

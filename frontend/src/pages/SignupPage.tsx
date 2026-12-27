@@ -29,7 +29,7 @@ export function SignupPage() {
     setSubmitting(true)
     try {
       const user = await signup(email.trim().toLowerCase(), password, confirmPassword)
-      navigate(user.onboarding_completed === false ? '/onboarding' : '/home', { replace: true })
+      navigate(user.onboarding_completed === false ? '/onboarding' : '/discover', { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create account.')
     } finally {

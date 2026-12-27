@@ -21,6 +21,7 @@ export function AgentTracePanel({
   latency,
 }: AgentTracePanelProps) {
   const isGemini = engineUsed === 'gemini'
+  const isFastRouter = engineUsed === 'deterministic_router'
 
   return (
     <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
@@ -34,17 +35,22 @@ export function AgentTracePanel({
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
               isGemini
                 ? 'bg-[#FFF1F3] dark:bg-[#242429] text-[#C8102E] dark:text-[#F0F0F3] ring-1 ring-[#F2CBD2] dark:ring-[#3F3F48]'
-                : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+                : isFastRouter
+                  ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
+                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
             }`}
-            title={fallbackReason || 'Active reasoning engine'}
+            title={
+              fallbackReason ||
+              (isFastRouter ? 'Unambiguous command routed deterministically without LLM call' : 'Active reasoning engine')
+            }
           >
             <Cpu className="h-3 w-3" />
-            {isGemini ? 'Gemini Flash' : 'Deterministic Fallback'}
+            {isGemini ? 'Gemini Flash' : isFastRouter ? 'Fast Router' : 'Deterministic Fallback'}
           </span>
         )}
       </div>
 
-      {!isGemini && fallbackReason && (
+      {!isGemini && !isFastRouter && fallbackReason && (
         <p className="mt-2.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
           {fallbackReason}
         </p>

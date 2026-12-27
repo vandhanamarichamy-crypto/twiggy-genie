@@ -523,9 +523,9 @@ export function OnboardingPage() {
       const updated = await api.updateProfile({ onboarding_completed: true })
       setUser(updated)
       clearDraft()
-      navigate('/home', { replace: true })
+      navigate('/discover', { replace: true })
     } catch {
-      navigate('/home', { replace: true })
+      navigate('/discover', { replace: true })
     } finally {
       setSaving(false)
     }
@@ -607,7 +607,7 @@ export function OnboardingPage() {
               <div className="mt-8 flex flex-wrap gap-3">
                 <button
                   type="button"
-                  onClick={() => navigate('/home', { replace: true })}
+                  onClick={() => navigate('/discover', { replace: true })}
                   className="inline-flex items-center gap-2 rounded-2xl bg-[#C8102E] px-7 py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-[#A30D26] dark:bg-[#C8102E] dark:hover:bg-[#A30D26]"
                 >
                   <Compass className="h-4 w-4" /> Explore Discover

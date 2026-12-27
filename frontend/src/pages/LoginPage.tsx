@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { AlertCircle, Loader2, LogIn, Sparkles } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
@@ -13,12 +13,15 @@ export function LoginPage() {
   const location = useLocation()
   const [searchParams] = useSearchParams()
   const locState = (location.state as { from?: string } | null) || null
-  const redirectTo = locState?.from || '/home'
+  const redirectTo = locState?.from && locState.from !== '/' && locState.from !== '/login' && locState.from !== '/signup'
+    ? locState.from
+    : '/discover'
   const isDemoPrefill = searchParams.get('demo') === '1'
 
   const [email, setEmail] = useState(isDemoPrefill ? PUBLIC_DEMO_EMAIL : '')
   const [password, setPassword] = useState(isDemoPrefill ? PUBLIC_DEMO_PASSWORD : '')
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -29,6 +32,8 @@ export function LoginPage() {
   }, [isDemoPrefill])
 
   const submitCredentials = async (targetEmail: string, targetPassword: string) => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     setSubmitting(true)
     setError(null)
     clearSessionNotice()
@@ -42,6 +47,7 @@ export function LoginPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed.')
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
@@ -143,16 +149,52 @@ export function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-4 border-t border-[var(--tg-border)] pt-4">
+        <section
+          aria-labelledby="judge-demo-heading"
+          className="mt-6 rounded-2xl border border-[#F2CBD2] bg-[#FFF1F3]/75 p-4 dark:border-[#4F252E] dark:bg-[#22161A]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2
+                id="judge-demo-heading"
+                className="font-display text-sm font-extrabold text-[#24171B] dark:text-[#F4F4F5]"
+              >
+                Judge Demo Account
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#5A464C] dark:text-[#C4C4CC]">
+                Public judge/demo account using the normal login flow (isolated standard user, no
+                admin privileges).
+              </p>
+            </div>
+            <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#C8102E] ring-1 ring-[#F2CBD2] dark:bg-[#2C171C] dark:text-[#FF9AAB] dark:ring-[#4F252E]">
+              Public Demo
+            </span>
+          </div>
+
+          <div className="mt-3 space-y-1 rounded-xl border border-[#F2CBD2]/80 bg-white px-3 py-2 text-[11px] dark:border-[#4F252E] dark:bg-[#1A1A1E]">
+            <p className="flex items-center justify-between gap-2">
+              <span className="text-[#5A464C] dark:text-[#A1A1AA]">Email</span>
+              <code className="font-mono font-semibold text-[#24171B] dark:text-[#F4F4F5]">
+                {PUBLIC_DEMO_EMAIL}
+              </code>
+            </p>
+            <p className="flex items-center justify-between gap-2">
+              <span className="text-[#5A464C] dark:text-[#A1A1AA]">Password</span>
+              <code className="font-mono font-semibold text-[#24171B] dark:text-[#F4F4F5]">
+                {PUBLIC_DEMO_PASSWORD}
+              </code>
+            </p>
+          </div>
+
           <button
             type="button"
             disabled={submitting}
             onClick={() => void handleDemoLogin()}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#F2CBD2] bg-[#FFF1F3] py-2.5 text-xs font-bold text-[#C8102E] transition hover:bg-[#FFE3E7] disabled:opacity-50 dark:border-[#4F252E] dark:bg-[#2C171C] dark:text-[#FF9AAB] dark:hover:bg-[#381C22]"
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[#C8102E]/30 bg-white py-2.5 text-xs font-bold text-[#C8102E] transition hover:bg-[#FFE3E7] disabled:opacity-50 dark:border-[#4F252E] dark:bg-[#2C171C] dark:text-[#FF9AAB] dark:hover:bg-[#381C22]"
           >
-            <Sparkles className="h-3.5 w-3.5" /> Try Public Demo Account
+            <Sparkles className="h-3.5 w-3.5" /> Log in with Judge Demo Account
           </button>
-        </div>
+        </section>
 
         <p className="mt-5 text-center text-xs text-[#5A464C] dark:text-[#C4C4CC]">
           New to Twiggy Genie?{' '}

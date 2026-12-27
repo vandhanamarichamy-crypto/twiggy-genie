@@ -96,10 +96,10 @@ export function LandingPage() {
 
             <div className="mt-8 flex flex-wrap gap-3">
               <Link
-                to={user ? '/home' : '/signup'}
+                to={user ? '/discover' : '/signup'}
                 className="inline-flex items-center gap-2 rounded-2xl bg-white px-6 py-3.5 text-sm font-bold text-[#C8102E] shadow-lg transition hover:-translate-y-0.5 hover:bg-[#FFF1F3]"
               >
-                {user ? 'Start Ordering' : 'Start Ordering'}
+                Start Ordering
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
@@ -237,7 +237,7 @@ export function LandingPage() {
           </div>
           <div className="flex shrink-0 flex-wrap justify-center gap-3">
             <Link
-              to={user ? '/home' : '/signup'}
+              to={user ? '/discover' : '/signup'}
               className="inline-flex items-center gap-2 rounded-2xl bg-[#C8102E] px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#A30D26]"
             >
               <ShoppingBag className="h-4 w-4" />

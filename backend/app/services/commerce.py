@@ -499,40 +499,73 @@ _FOOD_ALIASES: dict[str, tuple[str, ...]] = {
     "idli": ("idly",),
     "idlies": ("idli",),
     "idlis": ("idli",),
+    "idle": ("idli",),
+    "idlee": ("idli",),
     "dosai": ("dosa",),
     "dhosa": ("dosa",),
+    "dosha": ("dosa",),
     "dosas": ("dosa",),
+    "masaladosa": ("masala dosa",),
     "panipuri": ("pani puri",),
     "golgappa": ("pani puri",),
+    "golgappe": ("pani puri",),
     "puchka": ("pani puri",),
+    "phuchka": ("pani puri",),
+    "bhelpuri": ("bhel puri",),
     "biriyani": ("biryani",),
     "briyani": ("biryani",),
     "biryanis": ("biryani",),
+    "biriyanis": ("biryani",),
     "panner": ("paneer",),
+    "panir": ("paneer",),
     "sambhar": ("sambar",),
+    "sambarr": ("sambar",),
     "vada": ("wada",),
     "wada": ("vada",),
+    "vadai": ("vada",),
     "vadas": ("vada",),
+    "wadas": ("vada",),
     "channa": ("chana", "chole"),
     "chole": ("chana",),
+    "cholay": ("chole",),
     "parotta": ("paratha",),
+    "parantha": ("paratha",),
+    "parathas": ("paratha",),
     "poori": ("puri",),
     "puris": ("puri",),
+    "pooris": ("puri",),
     "chaats": ("chaat",),
     "chat": ("chaat",),
     "prawn": ("prawns",),
     "prawns": ("prawn",),
+    "jhinga": ("prawn",),
     "noodle": ("noodles",),
     "momos": ("momo",),
     "tikka": ("tikka",),
     "khichadi": ("khichdi",),
+    "khichri": ("khichdi",),
     "upama": ("upma",),
+    "uppma": ("upma",),
     "pavbhaji": ("pav bhaji",),
+    "vadapav": ("vada pav",),
+    "makhni": ("makhani",),
+    "haka": ("hakka",),
+    "szechuan": ("schezwan",),
+    "sezwan": ("schezwan",),
+    "rasmalai": ("ras malai",),
+    "gulabjamun": ("gulab jamun",),
+    "kulfy": ("kulfi",),
+    "chiki": ("chikki",),
+    "keenwa": ("quinoa",),
 }
 
 
 def expand_food_query_terms(raw: str | None) -> list[str]:
-    """Expand a user food phrase with common Indian spelling variants (e.g. idly -> idli)."""
+    """
+    Expand a user food phrase with exact Indian spelling variants (e.g. idly -> idli,
+    dosai -> dosa, biriyani -> biryani, sambhar -> sambar) without unrestricted fuzzy
+    matching that could match unrelated dishes.
+    """
     if not raw or not raw.strip():
         return []
     stripped = re.sub(r"[^a-zA-Z0-9\s]", " ", raw.lower())
@@ -544,7 +577,7 @@ def expand_food_query_terms(raw: str | None) -> list[str]:
         for alt in _FOOD_ALIASES[cleaned]:
             if alt not in terms:
                 terms.append(alt)
-    # Also check token-level aliases (e.g. "masala idly" -> "masala idli")
+    # Also expand multi-word phrases token-by-token (e.g. "idly sambhar" -> "idli sambar")
     tokens = cleaned.split()
     if len(tokens) > 1:
         replaced_tokens = []
@@ -559,11 +592,15 @@ def expand_food_query_terms(raw: str | None) -> list[str]:
             phrase = " ".join(replaced_tokens)
             if phrase not in terms:
                 terms.append(phrase)
-    # Also handle simple trailing plural 's' (e.g. "dosas" -> "dosa")
+    # Simple plural -> singular normalization (also expanding alias of singular form)
     if len(cleaned) > 3 and cleaned.endswith("s") and not cleaned.endswith("ss"):
         singular = cleaned[:-1]
         if singular not in terms:
             terms.append(singular)
+        if singular in _FOOD_ALIASES:
+            for alt in _FOOD_ALIASES[singular]:
+                if alt not in terms:
+                    terms.append(alt)
     return terms
 
 
@@ -1099,6 +1136,132 @@ def clear_cart(db: Session, user: User) -> CartResponse:
 # =====================================================================
 
 
+# Well-known major localities mapped to their dataset city to catch unambiguous
+# city-vs-address conflicts (no geocoding or invented coordinates).
+_CITY_MENTION_ALIASES: dict[str, str] = {
+    "bengaluru": "Bengaluru",
+    "bangalore": "Bengaluru",
+    "indiranagar": "Bengaluru",
+    "koramangala": "Bengaluru",
+    "whitefield": "Bengaluru",
+    "jayanagar": "Bengaluru",
+    "hsr layout": "Bengaluru",
+    "electronic city": "Bengaluru",
+    "mumbai": "Mumbai",
+    "bombay": "Mumbai",
+    "bandra": "Mumbai",
+    "andheri": "Mumbai",
+    "colaba": "Mumbai",
+    "powai": "Mumbai",
+    "dadar": "Mumbai",
+    "juhu": "Mumbai",
+    "delhi": "Delhi",
+    "new delhi": "Delhi",
+    "connaught place": "Delhi",
+    "saket": "Delhi",
+    "dwarka": "Delhi",
+    "karol bagh": "Delhi",
+    "rohini": "Delhi",
+    "hyderabad": "Hyderabad",
+    "banjara hills": "Hyderabad",
+    "jubilee hills": "Hyderabad",
+    "gachibowli": "Hyderabad",
+    "hitech city": "Hyderabad",
+    "secunderabad": "Hyderabad",
+    "pune": "Pune",
+    "koregaon park": "Pune",
+    "hinjewadi": "Pune",
+    "kothrud": "Pune",
+    "viman nagar": "Pune",
+    "baner": "Pune",
+    "chennai": "Chennai",
+    "madras": "Chennai",
+    "t nagar": "Chennai",
+    "adyar": "Chennai",
+    "anna nagar": "Chennai",
+    "velachery": "Chennai",
+    "mylapore": "Chennai",
+}
+
+
+def validate_delivery_destination(
+    restaurant: Restaurant,
+    user: User,
+    delivery_address: str | None = None,
+    delivery_city: str | None = None,
+) -> tuple[str, str]:
+    """
+    Single authoritative destination validator shared by REST API, chatbot,
+    voice, and MCP `preview_order` / `place_order` flows.
+
+    Enforces:
+    1. Valid supported delivery city.
+    2. Delivery address is present, non-whitespace, and at least 5 characters
+       with meaningful alphanumeric content (explicit `""` or `"   "` is
+       rejected instead of silently falling back to the user profile).
+    3. Restaurant serviceability: intercity delivery is rejected
+       (`restaurant.city` must match `delivery_city`).
+    4. Explicit conflict detection between `delivery_city` and city/locality
+       names present inside `delivery_address`.
+    """
+    city = _clean_city_or_422(delivery_city) if delivery_city is not None else user.city
+    if not city:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please select a valid delivery city before previewing your order.",
+        )
+
+    # Distinguish omitted (None -> profile fallback) from explicitly supplied empty/blank string!
+    raw_address = user.delivery_address if delivery_address is None else delivery_address
+    clean_address = (raw_address or "").strip()
+
+    if not clean_address:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Delivery address is required. Please enter a complete street address, area, or landmark.",
+        )
+
+    # Reject placeholder / clearly incomplete addresses (e.g. "...", "a", "12").
+    alnum_count = sum(1 for ch in clean_address if ch.isalnum())
+    if len(clean_address) < 5 or alnum_count < 4:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Delivery address is too short or incomplete. Please provide at least a street/area name and city.",
+        )
+
+    # Serviceability: block unsupported intercity delivery.
+    if restaurant.city.strip().lower() != city.strip().lower():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Intercity delivery is not supported. '{restaurant.name}' is located in "
+                f"{restaurant.city}, but your delivery city is set to {city}. "
+                f"Switch delivery city to {restaurant.city} or choose a restaurant in {city}."
+            ),
+        )
+
+    # Detect unambiguous conflict between selected delivery city and address text.
+    addr_lower = clean_address.lower()
+    conflicting_hits: list[tuple[str, str]] = []
+    for term, mapped_city in sorted(_CITY_MENTION_ALIASES.items(), key=lambda x: -len(x[0])):
+        if mapped_city.lower() == city.strip().lower():
+            continue
+        if re.search(rf"\b{re.escape(term)}\b", addr_lower):
+            conflicting_hits.append((term, mapped_city))
+    if conflicting_hits:
+        matched_term, matched_city = conflicting_hits[0]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Delivery address conflicts with the selected city: your address mentions "
+                f"'{matched_term.title()}' ({matched_city}), but your delivery city is set to {city}. "
+                f"Please update the address or change delivery city to {matched_city}."
+            ),
+        )
+
+    return clean_address, city
+
+
 def _resolve_delivery_destination(
     user: User,
     delivery_address: str | None = None,
@@ -1164,11 +1327,17 @@ def preview_order(
     delivery_city: str | None = None,
 ) -> OrderPreviewResponse:
     """
-    Revalidate the cart and generate a user-bound, expiring confirmation token
-    containing a SHA-256 hash of the cart and delivery destination.
+    Revalidate the cart and delivery destination, then generate a user-bound,
+    expiring confirmation token containing a SHA-256 hash of the cart and
+    validated delivery destination.
     """
     cart, restaurant, cart_resp = _validate_cart_for_checkout(db, user)
-    address, city = _resolve_delivery_destination(user, delivery_address, delivery_city)
+    address, city = validate_delivery_destination(
+        restaurant=restaurant,
+        user=user,
+        delivery_address=delivery_address,
+        delivery_city=delivery_city,
+    )
 
     item_snapshot = [
         {
@@ -1328,6 +1497,14 @@ def place_order(
 
     snap_address = str(conf.cart_snapshot.get("delivery_address") or "")
     snap_city = str(conf.cart_snapshot.get("delivery_city") or user.city)
+
+    # Revalidate the destination strictly at final order placement (never trust stale snapshots).
+    snap_address, snap_city = validate_delivery_destination(
+        restaurant=restaurant,
+        user=user,
+        delivery_address=snap_address,
+        delivery_city=snap_city,
+    )
 
     current_items = [
         {

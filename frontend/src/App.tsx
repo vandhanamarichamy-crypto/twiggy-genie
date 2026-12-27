@@ -46,7 +46,8 @@ export function App() {
                 <Route path="/restaurants/:id" element={<RestaurantDetailPage />} />
 
                 {/* Authenticated pages */}
-                <Route path="/home" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
+                <Route path="/discover" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
+                <Route path="/home" element={<Navigate to="/discover" replace />} />
                 <Route path="/chat" element={<ProtectedRoute><ChatPage /></ProtectedRoute>} />
                 <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
                 <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />

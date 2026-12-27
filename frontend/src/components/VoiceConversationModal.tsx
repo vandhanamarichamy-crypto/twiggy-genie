@@ -101,10 +101,53 @@ export function VoiceConversationModal({
   onResume,
 }: VoiceConversationModalProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null)
+  const prevFocusedRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [history, liveTranscript])
+
+  // Escape-to-close, focus trap, scroll lock, and focus restoration (BUG 08).
+  useEffect(() => {
+    if (!isOpen) return
+    prevFocusedRef.current = document.activeElement as HTMLElement | null
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    window.setTimeout(() => closeBtnRef.current?.focus(), 0)
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+        return
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null)
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && (document.activeElement === first || !dialogRef.current.contains(document.activeElement))) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && (document.activeElement === last || !dialogRef.current.contains(document.activeElement))) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = prevOverflow
+      prevFocusedRef.current?.focus?.()
+    }
+  }, [isOpen, onClose])
 
   if (!isOpen) return null
 
@@ -113,10 +156,11 @@ export function VoiceConversationModal({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex flex-col bg-[#111113] text-[#F4F4F5]"
       role="dialog"
       aria-modal="true"
-      aria-label="Live Voice Conversation with Twiggy Genie"
+      aria-labelledby="voice-modal-title"
     >
       {/* Subtle deep charcoal radial atmosphere (no excessive glow) */}
       <div
@@ -134,7 +178,7 @@ export function VoiceConversationModal({
             <Sparkles className="h-4 w-4" />
           </span>
           <div>
-            <h2 className="font-display text-sm font-extrabold tracking-tight sm:text-base">
+            <h2 id="voice-modal-title" className="font-display text-sm font-extrabold tracking-tight sm:text-base">
               Twiggy Genie Live Voice
             </h2>
             <p className="flex items-center gap-1.5 text-[11px] text-[#FFF1F3]/70">
@@ -147,9 +191,10 @@ export function VoiceConversationModal({
         </div>
 
         <button
+          ref={closeBtnRef}
           type="button"
           onClick={onClose}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#FFF1F3]/20 bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#FFFFFF] transition hover:bg-white/10"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#FFF1F3]/20 bg-white/5 px-3.5 py-2 text-xs font-semibold text-[#FFFFFF] transition hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#FF9AAB]"
         >
           Back to Chat
         </button>

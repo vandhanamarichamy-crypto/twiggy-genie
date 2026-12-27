@@ -44,6 +44,7 @@ from app.guardrails.food_safety import (
 )
 from app.models import User
 from app.schemas.auth import ALLERGEN_ALIASES, CITY_CANONICAL_MAP
+from app.services.commerce import expand_food_query_terms
 
 _CUISINES = [
     "South Indian",
@@ -292,13 +293,13 @@ def _extract_dish_phrase_for_add(text: str) -> str:
     _, without_constraints = _extract_dietary_and_allergen_constraints(text)
     cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", without_constraints)
     cleaned = re.sub(
-        r"\b(please|can you|could you|i want to eat|i want to order|i want to|i want|would like to eat|would like to|craving|feeling like|eat|plates? of|bowls? of|cups? of|orders? of|servings? of|add|order|get me|give me|find me|find|show me|show|search for|search|some|more|also|and|actually|to my cart|to cart|from the menu|for two|near me|nearby)\b",
+        r"\b(please|can you|could you|i need to|need to|i d like to|i would like to|would like to eat|would like to|i want to eat|i want to order|i want to|i want|want to|like to|craving|feeling like|eat|plates? of|bowls? of|cups? of|orders? of|servings? of|put|add|order|get me|give me|find me|find|show me|show|search for|search|some|more|also|and|actually|into my cart|in my cart|into cart|in cart|to my cart|to cart|from the menu|for two|for me|near me|nearby|cart)\b",
         " ",
         cleaned,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(
-        r"\b(something|anything|everything|food|foods|dish|dishes|item|items|option|options|meal|meals|places?|restaurants?|good|best|safe|friendly|style|under|below|less than|within|max|budget|without|no|free|with|in|at|from|of|arrives?|minutes?|mins?)\b",
+        r"\b(something|anything|everything|food|foods|dish|dishes|item|items|option|options|meal|meals|places?|restaurants?|good|best|safe|friendly|style|under|below|less than|within|max|budget|without|no|free|with|in|at|from|of|to|my|the|arrives?|minutes?|mins?)\b",
         " ",
         cleaned,
         flags=re.IGNORECASE,
@@ -338,28 +339,47 @@ def _singularize_simple(word: str) -> str:
     return word
 
 
-def _match_dish_in_list(phrase: str, dishes: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _find_matching_dishes_in_list(phrase: str, dishes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Find dishes matching `phrase` using exact normalized tokens and curated
+    Indian dish spelling aliases (`expand_food_query_terms`), e.g. `idly -> idli`,
+    `dosai -> dosa`. Never uses unrestricted fuzzy edit-distance matching.
+    """
     if not phrase or not dishes:
-        return None
-    target = phrase.lower().strip()
-    tokens = [_singularize_simple(t) for t in target.split() if len(t) > 1]
-    if not tokens:
-        return None
+        return []
+    expanded_terms = expand_food_query_terms(phrase)
+    if not expanded_terms:
+        return []
 
-    best_dish = None
-    best_score = 0
+    scored: list[tuple[int, dict[str, Any]]] = []
     for d in dishes:
-        name_l = str(d.get("name", "")).lower()
-        name_tokens = {_singularize_simple(t) for t in re.split(r"[^a-z0-9]+", name_l) if t}
-        score = 0
-        if target in name_l:
-            score += 10
-        overlap = sum(1 for tok in tokens if tok in name_tokens or any(tok in nt for nt in name_tokens))
-        score += overlap * 3
-        if score > best_score and overlap >= 1:
-            best_score = score
-            best_dish = d
-    return best_dish
+        name_l = re.sub(r"[^a-z0-9\s]", " ", str(d.get("name", "")).lower())
+        name_l = " ".join(name_l.split())
+        name_tokens = {_singularize_simple(t) for t in name_l.split() if t}
+        best_term_score = 0
+        for term in expanded_terms:
+            term_tokens = [_singularize_simple(t) for t in term.split() if len(t) > 1]
+            if not term_tokens:
+                continue
+            score = 0
+            if name_l == term:
+                score = 20
+            elif re.search(rf"\b{re.escape(term)}\b", name_l):
+                score = 12
+            elif all(tok in name_tokens for tok in term_tokens):
+                score = 8 + len(term_tokens)
+            if score > best_term_score:
+                best_term_score = score
+        if best_term_score > 0:
+            scored.append((best_term_score, d))
+
+    scored.sort(key=lambda pair: (-pair[0], -float(pair[1].get("rating") or 0), float(pair[1].get("price") or 0)))
+    return [d for _, d in scored]
+
+
+def _match_dish_in_list(phrase: str, dishes: list[dict[str, Any]]) -> dict[str, Any] | None:
+    matches = _find_matching_dishes_in_list(phrase, dishes)
+    return matches[0] if matches else None
 
 
 def _deterministic_classify(
@@ -522,8 +542,14 @@ def _deterministic_classify(
         if params.get("restaurant_id"):
             return "get_menu", params, False, None
 
-    # 13. Add to cart by explicit dish_id or dish phrase
-    if dish_id_match or lower.startswith("add ") or "add a " in lower or "add two " in lower or "add some " in lower or re.search(r"\badd\s+\d+", lower):
+    # 13. Add to cart by explicit dish_id or natural-language add/put-in-cart request
+    has_add_intent = bool(
+        dish_id_match
+        or re.search(r"\badd\b", lower)
+        and not re.search(r"\baddress\b", lower)
+        or re.search(r"\bput\b.+\bcart\b", lower)
+    )
+    if has_add_intent:
         qty = _extract_quantity(lower) or 1
         params["quantity"] = qty
         if not dish_id_match:
@@ -591,6 +617,72 @@ def _deterministic_classify(
     return "get_menu", params, False, None
 
 
+def _try_fast_deterministic_intent(message: str) -> tuple[str, dict[str, Any]] | None:
+    """
+    Fast deterministic router for strictly unambiguous, single-purpose commands
+    so routine actions never pay a 5–13s Gemini round-trip (BUG 06).
+
+    Actual cart and order operations STILL execute through authenticated,
+    user-isolated MCP tools and shared commerce services.
+    """
+    cleaned = re.sub(r"[?.!,]+$", "", message.strip().lower()).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+
+    if cleaned in {
+        "show my cart",
+        "view my cart",
+        "view cart",
+        "show cart",
+        "my cart",
+        "what's in my cart",
+        "whats in my cart",
+        "open my cart",
+        "see my cart",
+        "see cart",
+    }:
+        return "view_cart", {}
+
+    if cleaned in {
+        "track my latest order",
+        "track my last order",
+        "track my recent order",
+        "track latest order",
+        "track last order",
+        "where is my order",
+        "where's my order",
+        "where is my latest order",
+    }:
+        return "track_order", {"use_latest": True}
+
+    if cleaned in {
+        "show recent orders",
+        "show my recent orders",
+        "my recent orders",
+        "recent orders",
+        "show my orders",
+        "my orders",
+        "order history",
+    }:
+        return "track_order", {"list_all": True}
+
+    if cleaned in {
+        "show my preferences",
+        "my preferences",
+        "view my preferences",
+        "show my profile",
+        "my profile",
+        "what is my diet",
+        "what are my allergies",
+        "what are my restrictions",
+    }:
+        return "show_preferences", {}
+
+    if cleaned in {"hi", "hello", "hey", "help", "what can you do", "menu help"}:
+        return "greeting_or_help", {}
+
+    return None
+
+
 def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
     """Build and compile the 7-node LangGraph workflow for one request."""
     from langgraph.graph import END, StateGraph
@@ -645,10 +737,27 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 "fallback_reason": "Blocked by input prompt-injection guardrail before LLM call.",
             }
 
-        # Try Gemini Flash first when configured (single cached call, thinking_budget=0).
+        # Fast deterministic routing for strictly unambiguous commands (BUG 06).
+        # Skips redundant LLM call while preserving MCP tool execution & memory.
         timing = dict(state.get("timing_ms") or {})
         calls_made = int(state.get("gemini_calls_made") or 0)
 
+        fast_route = _try_fast_deterministic_intent(msg)
+        if fast_route is not None:
+            fast_intent, fast_params = fast_route
+            timing["intent_llm_ms"] = 0.0
+            return {
+                "intent": fast_intent,
+                "extracted_params": fast_params,
+                "needs_clarification": False,
+                "clarification_question": None,
+                "engine_used": "deterministic_router",
+                "fallback_reason": None,
+                "timing_ms": timing,
+                "gemini_calls_made": calls_made,
+            }
+
+        # Try Gemini Flash first when configured (single cached call, thinking_budget=0).
         t_llm = time.perf_counter()
         gemini_result, fallback_reason = classify_intent_with_gemini(
             user_message=msg,
@@ -729,7 +838,13 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         intent = state.get("intent", "clarify")
         if (
             state.get("needs_clarification")
-            or intent in {"clarify", "greeting_or_help", "prompt_injection_attempt", "decline_order"}
+            or intent in {
+                "clarify",
+                "greeting_or_help",
+                "show_preferences",
+                "prompt_injection_attempt",
+                "decline_order",
+            }
         ):
             return "guardrail_audit"
         if intent == "preview_order":
@@ -1062,78 +1177,11 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         elif intent == "add_to_cart":
             qty = int(params.get("quantity") or 1)
             dish_id = params.get("dish_id")
-            dish_name_query = params.get("dish_name") or ""
+            dish_name_query = (params.get("dish_name") or "").strip()
+            eff_city = params.get("city") or profile.get("city")
 
-            if not dish_id:
-                # 1. Check current cart's active restaurant first via real MCP view_cart
-                vc_ok, vc_data, vc_trace = mcp_client.call_tool("view_cart", {})
-                traces.append(vc_trace)
-                active_rest_id = (
-                    vc_data.get("restaurant_id") if (vc_ok and vc_data and vc_data.get("restaurant_id")) else None
-                ) or mem.get("active_restaurant_id")
-
-                # 2. Try matching against recently shown menu dishes
-                matched = _match_dish_in_list(dish_name_query, mem.get("last_menu_dishes") or [])
-                if matched:
-                    dish_id = matched["id"]
-                else:
-                    # 3. Search active restaurant menu (or top city restaurants) via real MCP
-                    rest_ids_to_check: list[str] = []
-                    if active_rest_id:
-                        rest_ids_to_check.append(active_rest_id)
-                    else:
-                        sr_ok, sr_data, sr_trace = mcp_client.call_tool(
-                            "search_restaurants",
-                            {
-                                "city": params.get("city") or profile.get("city"),
-                                "is_open": True,
-                                "diet": turn_diet,
-                                "jain_only": turn_jain or None,
-                                "vegan_only": turn_vegan or None,
-                                "no_onion_garlic": turn_nog or None,
-                                "exclude_allergens": turn_excl_algs,
-                                "limit": 5,
-                            },
-                        )
-                        traces.append(sr_trace)
-                        if sr_ok and sr_data:
-                            rest_ids_to_check = [r["id"] for r in (sr_data.get("restaurants") or [])[:5]]
-
-                    for r_id in rest_ids_to_check:
-                        gm_ok, gm_data, gm_trace = mcp_client.call_tool(
-                            "get_menu",
-                            {
-                                "restaurant_id": r_id,
-                                "veg_type": turn_diet,
-                                "jain_only": turn_jain,
-                                "vegan_only": turn_vegan,
-                                "no_onion_garlic": turn_nog,
-                                "exclude_allergens": turn_excl_algs,
-                                "safe_only": True,
-                            },
-                        )
-                        traces.append(gm_trace)
-                        if gm_ok and gm_data:
-                            found = _match_dish_in_list(dish_name_query, gm_data.get("dishes") or [])
-                            if found:
-                                dish_id = found["id"]
-                                mem["active_restaurant_id"] = r_id
-                                mem["active_restaurant_name"] = (gm_data.get("restaurant") or {}).get("name")
-                                break
-
-            if not dish_id:
-                outputs["not_found_dish"] = dish_name_query or "that dish"
-                events.append(
-                    {
-                        "check": "dish_lookup",
-                        "status": "warning",
-                        "detail": (
-                            f"Could not find a safe match for '{dish_name_query}' "
-                            "matching your dietary/allergen profile in the current restaurant(s)."
-                        ),
-                    }
-                )
-            else:
+            # Explicit dish_id -> call official MCP add_to_cart directly (preserves all guardrails).
+            if dish_id:
                 ok, data, trace = mcp_client.call_tool(
                     "add_to_cart", {"dish_id": dish_id, "quantity": qty}
                 )
@@ -1150,7 +1198,6 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     if added_item:
                         mem["last_dish_name"] = added_item["dish_name"]
                         mem["last_dish_qty"] = added_item["quantity"]
-                    # Adding items invalidates any previous preview
                     mem.pop("pending_confirmation_id", None)
                     mem.pop("awaiting_confirmation_stage", None)
                     events.append(
@@ -1167,6 +1214,151 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                             "check": "food_safety",
                             "status": "blocked",
                             "detail": str(trace.get("error") or "Blocked by guardrails."),
+                        }
+                    )
+            else:
+                # Natural-language named dish lookup with alias normalization & city-wide fallback.
+                # NEVER auto-adds an unverified/ambiguous dish; shows restaurant, price, and safety info!
+                vc_ok, vc_data, vc_trace = mcp_client.call_tool("view_cart", {})
+                traces.append(vc_trace)
+                cart_rest_id = (
+                    vc_data.get("restaurant_id")
+                    if (vc_ok and vc_data and vc_data.get("item_count", 0) > 0)
+                    else None
+                )
+                active_rest_id = cart_rest_id or mem.get("active_restaurant_id")
+                safe_matches: list[dict[str, Any]] = []
+                used_city_fallback = False
+
+                # Step 1: Check currently selected restaurant via real MCP get_menu (if any).
+                if active_rest_id:
+                    gm_ok, gm_data, gm_trace = mcp_client.call_tool(
+                        "get_menu",
+                        {
+                            "restaurant_id": active_rest_id,
+                            "veg_type": turn_diet,
+                            "jain_only": turn_jain,
+                            "vegan_only": turn_vegan,
+                            "no_onion_garlic": turn_nog,
+                            "exclude_allergens": turn_excl_algs,
+                            "safe_only": True,
+                        },
+                    )
+                    traces.append(gm_trace)
+                    if gm_ok and gm_data:
+                        rest_obj = gm_data.get("restaurant") or {}
+                        safe_matches = _find_matching_dishes_in_list(
+                            dish_name_query, gm_data.get("dishes") or []
+                        )
+                        if safe_matches and rest_obj:
+                            restaurant_cards = [rest_obj]
+
+                # Step 2: If unavailable in the current restaurant (or no active restaurant),
+                # search ALL open safe restaurants across the user's selected city!
+                d_diag: dict[str, Any] | None = None
+                if not safe_matches:
+                    used_city_fallback = bool(active_rest_id)
+                    d_ok, d_data, d_trace = call_dish_search_service(
+                        db=db,
+                        user=user,
+                        query=dish_name_query or None,
+                        city=eff_city,
+                        cuisine=params.get("cuisine"),
+                        diet=turn_diet,
+                        jain_only=turn_jain,
+                        vegan_only=turn_vegan,
+                        no_onion_garlic=turn_nog,
+                        exclude_allergens=turn_excl_algs,
+                        max_price=params.get("max_price"),
+                        min_spice=params.get("min_spice"),
+                        max_spice=params.get("max_spice"),
+                        max_eta_minutes=params.get("max_eta_minutes"),
+                        strict_dish_name=bool(dish_name_query),
+                        limit=8,
+                    )
+                    traces.append(d_trace)
+                    if d_ok and d_data:
+                        safe_matches = list(d_data.get("dishes") or [])
+                        d_diag = {
+                            "query": dish_name_query,
+                            "city": eff_city,
+                            "total_db_matches": int(d_data.get("total_db_matches") or 0),
+                            "closed_matches": int(d_data.get("closed_matches") or 0),
+                            "city_matches": int(d_data.get("city_matches") or 0),
+                            "excluded_by_safety": int(d_data.get("excluded_by_safety") or 0),
+                            "excluded_by_filters": int(d_data.get("excluded_by_filters") or 0),
+                            "excluded_reasons": list(d_data.get("excluded_reasons") or []),
+                        }
+
+                        if safe_matches:
+                            seen_rids: list[str] = []
+                            for d in safe_matches[:6]:
+                                rid = d.get("restaurant_id")
+                                if rid and rid not in seen_rids:
+                                    seen_rids.append(rid)
+                            sr_ok, sr_data, sr_trace = mcp_client.call_tool(
+                                "search_restaurants",
+                                {
+                                    "city": eff_city,
+                                    "is_open": True,
+                                    "diet": turn_diet,
+                                    "jain_only": turn_jain or None,
+                                    "vegan_only": turn_vegan or None,
+                                    "no_onion_garlic": turn_nog or None,
+                                    "exclude_allergens": turn_excl_algs,
+                                    "limit": 40,
+                                },
+                            )
+                            traces.append(sr_trace)
+                            if sr_ok and sr_data:
+                                rest_by_id = {r["id"]: r for r in (sr_data.get("restaurants") or [])}
+                                restaurant_cards = [rest_by_id[rid] for rid in seen_rids if rid in rest_by_id][:4]
+
+                if not safe_matches:
+                    restaurant_cards = []
+                    dish_cards = []
+                    outputs["not_found_dish"] = dish_name_query or "that dish"
+                    if d_diag is not None:
+                        outputs["dish_search_diagnostics"] = d_diag
+                    events.append(
+                        {
+                            "check": "diet_allergen_filter" if (d_diag and d_diag.get("excluded_by_safety", 0) > 0) else "dish_lookup",
+                            "status": "blocked" if (d_diag and d_diag.get("excluded_by_safety", 0) > 0) else "warning",
+                            "detail": (
+                                f"Excluded {d_diag['excluded_by_safety']} matching dish(es) for '{dish_name_query}' "
+                                f"due to: {', '.join(d_diag['excluded_reasons']) or 'dietary/allergen rules'}."
+                                if (d_diag and d_diag.get("excluded_by_safety", 0) > 0)
+                                else f"No safe match found for '{dish_name_query}' in {eff_city} for your dietary/allergen profile."
+                            ),
+                        }
+                    )
+                else:
+                    dish_cards = [{**d, "suggested_quantity": qty} for d in safe_matches[:6]]
+                    outputs["cart_candidate_dishes"] = dish_cards
+                    outputs["cart_candidate_meta"] = {
+                        "query": dish_name_query,
+                        "city": eff_city,
+                        "quantity": qty,
+                        "used_city_fallback": used_city_fallback,
+                        "previous_restaurant_id": active_rest_id if used_city_fallback else None,
+                        "cart_restaurant_conflict": bool(
+                            cart_rest_id and any(d.get("restaurant_id") != cart_rest_id for d in dish_cards)
+                        ),
+                        "cart_restaurant_id": cart_rest_id,
+                    }
+                    mem["last_menu_dishes"] = [
+                        {"id": d["id"], "name": d["name"], "price": d["price"], "spice_level": d["spice_level"]}
+                        for d in dish_cards[:10]
+                    ]
+                    events.append(
+                        {
+                            "check": "food_safety",
+                            "status": "passed",
+                            "detail": (
+                                f"Found {len(dish_cards)} safe match(es) for '{dish_name_query}' "
+                                f"matching diet='{profile.get('diet')}', allergens={profile.get('allergens', [])}. "
+                                "Awaiting user selection/confirmation before adding to cart."
+                            ),
                         }
                     )
 
@@ -1278,11 +1470,12 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                     else:
                         outputs["error"] = trace.get("error")
 
-        # --- track_order (explicit ID OR intelligent recent / restaurant-name lookup!) ---
+        # --- track_order (explicit ID, list_all, OR intelligent recent / restaurant-name lookup!) ---
         elif intent == "track_order":
             explicit_id = params.get("order_id")
             rest_query = (params.get("restaurant_name") or "").strip() or None
             use_latest = bool(params.get("use_latest"))
+            list_all = bool(params.get("list_all"))
 
             if explicit_id:
                 ok, data, trace = mcp_client.call_tool("track_order", {"order_id": explicit_id})
@@ -1307,6 +1500,9 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                             outputs["no_recent_orders"] = f"from **{rest_query}**"
                         else:
                             outputs["no_recent_orders"] = "on your account yet"
+                    elif list_all:
+                        order_options = recent_orders
+                        outputs["order_options"] = recent_orders
                     elif len(recent_orders) == 1 or use_latest:
                         chosen_id = recent_orders[0]["id"]
                         ok, data, trace = mcp_client.call_tool("track_order", {"order_id": chosen_id})
@@ -1522,6 +1718,20 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
             )
         elif intent == "decline_order":
             reply = "No problem — I cancelled the pending order preview and did NOT place any order."
+        elif intent == "show_preferences":
+            diet_display = str(profile.get("diet") or "veg").title()
+            algs = profile.get("allergens") or []
+            alg_display = ", ".join(str(a).replace("_", " ") for a in algs) if algs else "none declared"
+            budget_val = profile.get("budget")
+            budget_txt = f"₹{float(budget_val):.0f}" if budget_val else "not set"
+            reply = (
+                f"Here are your active food-safety preferences:\n"
+                f"- **Diet:** {diet_display}\n"
+                f"- **Excluded allergens:** {alg_display}\n"
+                f"- **City:** {profile.get('city', 'Bengaluru')}\n"
+                f"- **Default budget:** {budget_txt}\n"
+                "You can update these anytime in **Profile**."
+            )
         elif intent == "greeting_or_help":
             reply = (
                 f"Hi! I'm Twiggy Genie. I'll respect your **{profile.get('diet', 'veg')}** diet"
@@ -1564,8 +1774,8 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 + "\n".join(lines)
                 + f"\nSubtotal: INR {p['subtotal']:.2f} | Delivery: INR {p['delivery_fee']:.2f} | "
                 f"**Total: INR {p['total_amount']:.2f}**\n"
-                f"ETA: ~{p['eta']['eta_minutes']} min ({p['eta']['prep_minutes']} min prep + "
-                f"{p['eta']['travel_minutes']} min travel — {p['eta']['eta_method']}).\n"
+                f"Estimated delivery: {p['eta']['eta_minutes']} minutes "
+                f"({p['eta']['prep_minutes']} min preparation • {p['eta']['travel_minutes']} min travel).\n"
             )
             if p.get("requires_extra_confirmation"):
                 reply += (
@@ -1683,6 +1893,47 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 reply = (
                     f"Here are safe options matching your profile ({qty_note} — I never place orders without confirmation):\n"
                     + "\n".join(lines)
+                )
+        elif "cart_candidate_dishes" in outputs:
+            candidates = outputs["cart_candidate_dishes"]
+            meta = outputs.get("cart_candidate_meta") or {}
+            qty = int(meta.get("quantity") or 1)
+            q_label = meta.get("query") or "that dish"
+            fallback_note = (
+                f" **{q_label}** wasn't available at your current restaurant, so I checked other open safe restaurants in **{meta.get('city')}**."
+                if meta.get("used_city_fallback")
+                else ""
+            )
+            conflict_note = (
+                f"\n*(Note: your cart currently contains items from `{meta.get('cart_restaurant_id')}` — clear your cart before adding from a different restaurant.)*"
+                if meta.get("cart_restaurant_conflict")
+                else ""
+            )
+            if len(candidates) == 1:
+                d = candidates[0]
+                alg_txt = (
+                    "no listed allergens"
+                    if d.get("allergens") == []
+                    else ("allergens unknown (verify)" if d.get("allergens") is None else f"contains {', '.join(d['allergens'])}")
+                )
+                diet_txt = "Jain Veg" if d.get("jain_friendly") else str(d.get("veg_type", "")).title()
+                reply = (
+                    f"I found 1 safe match for **{q_label}**.{fallback_note}\n"
+                    f"- **{d['name']}** (`{d['id']}`) from **{d.get('restaurant_name')}** — "
+                    f"**INR {d['price']:.0f}**, rating {d['rating']}/5, {diet_txt}, {alg_txt}.\n"
+                    f"Tap **Add{' ' + str(qty) if qty > 1 else ''} to Cart** below or reply **\"add {d['id']}\"** to add it to your cart.{conflict_note}"
+                )
+            else:
+                lines = [
+                    f"- **{d['name']}** (`{d['id']}`) from **{d.get('restaurant_name')}** — "
+                    f"INR {d['price']:.0f}, rating {d['rating']}/5"
+                    + (", Jain Veg" if d.get("jain_friendly") else f", {str(d.get('veg_type', '')).title()}")
+                    for d in candidates[:6]
+                ]
+                reply = (
+                    f"I found **{len(candidates)}** safe options matching **{q_label}** — please choose which one you'd like to add to your cart.{fallback_note}\n"
+                    + "\n".join(lines)
+                    + f"\nTap **Add{' ' + str(qty) if qty > 1 else ''} to Cart** on a card below, or reply with the dish ID (e.g., **\"add {candidates[0]['id']}\"**).{conflict_note}"
                 )
         elif "not_found_dish" in outputs:
             reply = (

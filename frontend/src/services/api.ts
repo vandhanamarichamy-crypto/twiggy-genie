@@ -106,7 +106,10 @@ function extractErrorMessage(body: unknown, fallbackStatus: number): string {
 async function request<T>(
   path: string,
   options: RequestInit = {},
-  { skipAuthRedirect = false }: { skipAuthRedirect?: boolean } = {},
+  {
+    skipAuthRedirect = false,
+    timeoutMs = 25000,
+  }: { skipAuthRedirect?: boolean; timeoutMs?: number } = {},
 ): Promise<T> {
   const token = getStoredToken()
   const headers = new Headers(options.headers || {})
@@ -117,17 +120,48 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${token}`)
   }
 
+  // Combine caller AbortSignal (for filter cancellation) with a bounded timeout signal.
+  const controller = new AbortController()
+  let timedOut = false
+  const callerSignal = options.signal
+  const onCallerAbort = () => controller.abort(callerSignal?.reason)
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      throw new DOMException('Request aborted', 'AbortError')
+    }
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
       headers,
+      signal: controller.signal,
     })
-  } catch {
+  } catch (err) {
+    if (callerSignal?.aborted) {
+      throw err instanceof Error ? err : new DOMException('Request aborted', 'AbortError')
+    }
+    if (timedOut) {
+      throw new ApiError(
+        `Request timed out after ${Math.round(timeoutMs / 1000)}s. Please try again.`,
+        408,
+      )
+    }
     throw new ApiError(
       `Cannot reach Twiggy Genie backend at ${API_BASE_URL}. Make sure FastAPI is running.`,
       0,
     )
+  } finally {
+    window.clearTimeout(timer)
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort)
+    }
   }
 
   const text = await response.text()
@@ -226,19 +260,23 @@ export const api = {
   ) => request<UserProfile>('/api/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
 
   // Restaurants & Dishes
-  searchRestaurants: (params: {
-    q?: string
-    city?: string
-    cuisine?: string
-    min_rating?: number
-    max_price_band?: number
-    is_open?: boolean
-    max_eta_minutes?: number
-    limit?: number
-    offset?: number
-  }) => request<RestaurantListResponse>(`/api/restaurants${buildQuery(params)}`),
+  searchRestaurants: (
+    params: {
+      q?: string
+      city?: string
+      cuisine?: string
+      min_rating?: number
+      max_price_band?: number
+      is_open?: boolean
+      max_eta_minutes?: number
+      limit?: number
+      offset?: number
+    },
+    opts?: { signal?: AbortSignal },
+  ) => request<RestaurantListResponse>(`/api/restaurants${buildQuery(params)}`, { signal: opts?.signal }),
 
-  getRestaurant: (id: string) => request<RestaurantSummary>(`/api/restaurants/${encodeURIComponent(id)}`),
+  getRestaurant: (id: string, opts?: { signal?: AbortSignal }) =>
+    request<RestaurantSummary>(`/api/restaurants/${encodeURIComponent(id)}`, { signal: opts?.signal }),
 
   getMenu: (
     restaurantId: string,
@@ -254,10 +292,17 @@ export const api = {
       max_spice?: number
       safe_only?: boolean
     } = {},
-  ) => request<MenuResponse>(`/api/restaurants/${encodeURIComponent(restaurantId)}/menu${buildQuery(params)}`),
+    opts?: { signal?: AbortSignal },
+  ) =>
+    request<MenuResponse>(
+      `/api/restaurants/${encodeURIComponent(restaurantId)}/menu${buildQuery(params)}`,
+      { signal: opts?.signal },
+    ),
 
-  searchDishes: (params: Record<string, string | number | boolean | string[] | undefined>) =>
-    request<Dish[]>(`/api/dishes${buildQuery(params)}`),
+  searchDishes: (
+    params: Record<string, string | number | boolean | string[] | undefined>,
+    opts?: { signal?: AbortSignal },
+  ) => request<Dish[]>(`/api/dishes${buildQuery(params)}`, { signal: opts?.signal }),
 
   getRecommendations: (params: {
     q?: string
@@ -309,10 +354,14 @@ export const api = {
 
   // AI Agent & Conversations
   sendChatMessage: (message: string, conversationId?: string | null) =>
-    request<ChatResponse>('/api/chat', {
-      method: 'POST',
-      body: JSON.stringify({ message, conversation_id: conversationId || null }),
-    }),
+    request<ChatResponse>(
+      '/api/chat',
+      {
+        method: 'POST',
+        body: JSON.stringify({ message, conversation_id: conversationId || null }),
+      },
+      { timeoutMs: 40000 },
+    ),
   listConversations: () => request<ConversationListResponse>('/api/conversations'),
   createConversation: (title?: string) =>
     request<ConversationSummary>('/api/conversations', {

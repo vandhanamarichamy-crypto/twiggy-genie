@@ -1,10 +1,74 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck, ShoppingBag } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
 import { api } from '../services/api'
 import { SUPPORTED_CITIES, type OrderPreviewResponse } from '../types/api'
+
+// Must mirror backend city/locality conflict checks for instant inline feedback
+// (backend remains the single authoritative source of truth).
+const CITY_MENTION_ALIASES: Record<string, string> = {
+  bengaluru: 'Bengaluru',
+  bangalore: 'Bengaluru',
+  indiranagar: 'Bengaluru',
+  koramangala: 'Bengaluru',
+  whitefield: 'Bengaluru',
+  jayanagar: 'Bengaluru',
+  'hsr layout': 'Bengaluru',
+  'electronic city': 'Bengaluru',
+  mumbai: 'Mumbai',
+  bombay: 'Mumbai',
+  bandra: 'Mumbai',
+  andheri: 'Mumbai',
+  colaba: 'Mumbai',
+  powai: 'Mumbai',
+  dadar: 'Mumbai',
+  juhu: 'Mumbai',
+  delhi: 'Delhi',
+  'new delhi': 'Delhi',
+  'connaught place': 'Delhi',
+  saket: 'Delhi',
+  dwarka: 'Delhi',
+  'karol bagh': 'Delhi',
+  rohini: 'Delhi',
+  hyderabad: 'Hyderabad',
+  'banjara hills': 'Hyderabad',
+  'jubilee hills': 'Hyderabad',
+  gachibowli: 'Hyderabad',
+  'hitech city': 'Hyderabad',
+  secunderabad: 'Hyderabad',
+  pune: 'Pune',
+  'koregaon park': 'Pune',
+  hinjewadi: 'Pune',
+  kothrud: 'Pune',
+  'viman nagar': 'Pune',
+  baner: 'Pune',
+  chennai: 'Chennai',
+  madras: 'Chennai',
+  't nagar': 'Chennai',
+  adyar: 'Chennai',
+  'anna nagar': 'Chennai',
+  velachery: 'Chennai',
+  mylapore: 'Chennai',
+}
+
+function findConflictingCityInAddress(address: string, selectedCity: string): { term: string; city: string } | null {
+  const lower = address.toLowerCase()
+  const entries = Object.entries(CITY_MENTION_ALIASES).sort((a, b) => b[0].length - a[0].length)
+  for (const [term, mappedCity] of entries) {
+    if (mappedCity.toLowerCase() === selectedCity.toLowerCase()) continue
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+      return { term, city: mappedCity }
+    }
+  }
+  return null
+}
+
+function formatReadableEta(eta: { eta_minutes: number; prep_minutes: number; travel_minutes: number }): string {
+  return `Estimated delivery: ${eta.eta_minutes} minutes (${eta.prep_minutes} min preparation • ${eta.travel_minutes} min travel)`
+}
 
 export function CheckoutPage() {
   const { user } = useAuth()
@@ -13,23 +77,102 @@ export function CheckoutPage() {
 
   const [address, setAddress] = useState(user?.delivery_address || '')
   const [city, setCity] = useState(user?.city || 'Bengaluru')
+  const [restaurantCity, setRestaurantCity] = useState<string | null>(null)
   const [preview, setPreview] = useState<OrderPreviewResponse | null>(null)
   const [extraConfirmChecked, setExtraConfirmChecked] = useState(false)
   const [loadingPreview, setLoadingPreview] = useState(false)
   const [placing, setPlacing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // Fetch authoritative restaurant city so we can show serviceability feedback immediately.
+  useEffect(() => {
+    const restId = cart?.restaurant_id
+    if (!restId) {
+      setRestaurantCity(null)
+      return
+    }
+    const controller = new AbortController()
+    api
+      .getRestaurant(restId, { signal: controller.signal })
+      .then((rest) => setRestaurantCity(rest.city))
+      .catch(() => {
+        // Ignore transient fetch errors; backend revalidates authoritatively on preview/place.
+      })
+    return () => controller.abort()
+  }, [cart?.restaurant_id])
+
+  // Invalidate any stale preview when cart contents or destination change.
+  const cartFingerprint = cart
+    ? `${cart.restaurant_id}|${cart.item_count}|${cart.total_amount}`
+    : ''
+  useEffect(() => {
+    setPreview(null)
+    setExtraConfirmChecked(false)
+  }, [cartFingerprint, address, city])
+
+  const destinationValidation = useMemo(() => {
+    const trimmed = address.trim()
+    const alnumCount = (trimmed.match(/[a-zA-Z0-9]/g) || []).length
+    let addressError: string | null = null
+    let cityError: string | null = null
+    let conflict: { term: string; city: string } | null = null
+
+    if (!city.trim()) {
+      cityError = 'Please select a delivery city.'
+    } else if (restaurantCity && restaurantCity.toLowerCase() !== city.toLowerCase()) {
+      cityError = `Intercity delivery is not supported. ${cart?.restaurant_name || 'This restaurant'} is in ${restaurantCity}, not ${city}.`
+    }
+
+    if (!trimmed) {
+      addressError = 'Delivery address is required. Enter a street address, area, or landmark.'
+    } else if (trimmed.length < 5 || alnumCount < 4) {
+      addressError = 'Delivery address is too short or incomplete. Include at least a street or area name.'
+    } else if (city.trim()) {
+      conflict = findConflictingCityInAddress(trimmed, city)
+      if (conflict) {
+        addressError = `Address mentions "${conflict.term}" (${conflict.city}), which conflicts with your selected city (${city}).`
+      }
+    }
+
+    return {
+      valid: !addressError && !cityError,
+      addressError,
+      cityError,
+      conflict,
+    }
+  }, [address, city, restaurantCity, cart?.restaurant_name])
+
+  const handleCityChange = (nextCity: string) => {
+    setCity(nextCity)
+    setError(null)
+    setPreview(null)
+    // Prompt/warn user immediately if current address clearly belongs to another city.
+    if (address.trim()) {
+      const conflict = findConflictingCityInAddress(address.trim(), nextCity)
+      if (conflict) {
+        setError(
+          `Your current address appears to be in ${conflict.city}, which conflicts with ${nextCity}. Please clear or update it before verifying your order.`,
+        )
+      }
+    }
+  }
+
   const handlePreview = async () => {
+    if (!destinationValidation.valid) {
+      setError(destinationValidation.cityError || destinationValidation.addressError)
+      return
+    }
     setLoadingPreview(true)
     setError(null)
     setExtraConfirmChecked(false)
     try {
       const p = await api.previewOrder({
-        delivery_address: address.trim() || null,
+        delivery_address: address.trim(),
         delivery_city: city,
       })
       setPreview(p)
     } catch (err) {
+      setPreview(null)
       setError(err instanceof Error ? err.message : 'Preview failed.')
     } finally {
       setLoadingPreview(false)
@@ -37,7 +180,7 @@ export function CheckoutPage() {
   }
 
   const handlePlace = async () => {
-    if (!preview) return
+    if (!preview || !destinationValidation.valid) return
     setPlacing(true)
     setError(null)
     try {
@@ -74,11 +217,14 @@ export function CheckoutPage() {
     <div className="mx-auto max-w-3xl px-4 py-8">
       <h1 className="font-display text-2xl font-extrabold text-stone-900">Cart &amp; Safe Checkout</h1>
       <p className="mt-1 text-sm text-stone-500">
-        Every order requires a backend-verified expiring confirmation ID before placement.
+        Every order requires a validated destination and expiring confirmation ID before placement.
       </p>
 
       {error && (
-        <div className="mt-4 rounded-xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200">
+        <div
+          role="alert"
+          className="mt-4 rounded-xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200"
+        >
           {error}
         </div>
       )}
@@ -88,28 +234,75 @@ export function CheckoutPage() {
         <div className="space-y-4">
           <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
             <h2 className="font-display text-sm font-bold text-stone-900">Delivery Destination</h2>
+            {restaurantCity && (
+              <p className="mt-1 text-xs text-stone-500">
+                Delivering from <strong>{cart.restaurant_name}</strong> ({restaurantCity} only)
+              </p>
+            )}
             <div className="mt-3 space-y-3">
-              <select
-                value={city}
-                onChange={(e) => {
-                  setCity(e.target.value)
-                  setPreview(null)
-                }}
-                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-              >
-                {SUPPORTED_CITIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <input
-                value={address}
-                onChange={(e) => {
-                  setAddress(e.target.value)
-                  setPreview(null)
-                }}
-                placeholder="Street address, area, landmark"
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-              />
+              <div>
+                <label htmlFor="checkout-city" className="mb-1 block text-xs font-semibold text-stone-700">
+                  Delivery city
+                </label>
+                <select
+                  id="checkout-city"
+                  value={city}
+                  onChange={(e) => handleCityChange(e.target.value)}
+                  aria-invalid={Boolean(destinationValidation.cityError)}
+                  aria-describedby={destinationValidation.cityError ? 'checkout-city-error' : undefined}
+                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm focus:border-[#C8102E] focus:outline-none focus:ring-2 focus:ring-[#FFF1F3]"
+                >
+                  {SUPPORTED_CITIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                {destinationValidation.cityError && (
+                  <div id="checkout-city-error" className="mt-1.5 flex items-start justify-between gap-2 text-xs text-red-700">
+                    <span>{destinationValidation.cityError}</span>
+                    {restaurantCity && (
+                      <button
+                        type="button"
+                        onClick={() => handleCityChange(restaurantCity)}
+                        className="shrink-0 font-semibold text-[#C8102E] underline dark:text-[#FF9AAB]"
+                      >
+                        Switch to {restaurantCity}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="checkout-address" className="mb-1 block text-xs font-semibold text-stone-700">
+                  Delivery address
+                </label>
+                <input
+                  id="checkout-address"
+                  value={address}
+                  onChange={(e) => {
+                    setAddress(e.target.value)
+                    setError(null)
+                  }}
+                  placeholder="Street address, area, landmark"
+                  aria-invalid={Boolean(destinationValidation.addressError)}
+                  aria-describedby={destinationValidation.addressError ? 'checkout-address-error' : undefined}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-[#C8102E] focus:outline-none focus:ring-2 focus:ring-[#FFF1F3]"
+                />
+                {destinationValidation.addressError && (
+                  <div id="checkout-address-error" className="mt-1.5 flex items-start justify-between gap-2 text-xs text-red-700">
+                    <span>{destinationValidation.addressError}</span>
+                    {destinationValidation.conflict && (
+                      <button
+                        type="button"
+                        onClick={() => setAddress('')}
+                        className="shrink-0 font-semibold text-[#C8102E] underline dark:text-[#FF9AAB]"
+                      >
+                        Clear address
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -147,14 +340,14 @@ export function CheckoutPage() {
             Two-Step Order Confirmation
           </h2>
           <p className="mt-1 text-xs text-stone-500">
-            Step 1 revalidates diet, allergens, open status, and locks a SHA-256 cart hash.
+            Step 1 verifies food safety, delivery serviceability, and locks your cart &amp; address before placement.
           </p>
 
           <button
             type="button"
             onClick={handlePreview}
-            disabled={loadingPreview}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-stone-900 py-2.5 text-sm font-semibold text-white transition hover:bg-stone-800 disabled:bg-stone-400"
+            disabled={loadingPreview || !destinationValidation.valid}
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-stone-900 py-2.5 text-sm font-semibold text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-400"
           >
             {loadingPreview && <Loader2 className="h-4 w-4 animate-spin" />}
             {preview ? 'Refresh Order Preview' : 'Preview & Verify Order'}
@@ -168,7 +361,8 @@ export function CheckoutPage() {
               </div>
               <div className="space-y-1 text-stone-700">
                 <p>Confirmation ID: <code className="font-mono font-semibold">{preview.confirmation_id}</code></p>
-                <p>ETA: ~{preview.eta.eta_minutes} min ({preview.eta.prep_minutes}m prep + {preview.eta.travel_minutes}m travel)</p>
+                <p>{formatReadableEta(preview.eta)}</p>
+                <p>Deliver to: {preview.delivery_address}, {preview.delivery_city}</p>
                 <p>Expires: {new Date(preview.expires_at).toLocaleTimeString()}</p>
               </div>
 
@@ -189,7 +383,7 @@ export function CheckoutPage() {
 
               <button
                 type="button"
-                disabled={placing || (preview.requires_extra_confirmation && !extraConfirmChecked)}
+                disabled={placing || !destinationValidation.valid || (preview.requires_extra_confirmation && !extraConfirmChecked)}
                 onClick={handlePlace}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#C8102E] dark:bg-[#C8102E] py-2.5 text-sm font-bold text-white transition hover:bg-[#A30D26] dark:hover:bg-[#A30D26] disabled:cursor-not-allowed disabled:bg-stone-300"
               >

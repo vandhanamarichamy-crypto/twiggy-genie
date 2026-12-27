@@ -1,8 +1,14 @@
-import { Outlet } from 'react-router-dom'
+import { Outlet, useLocation } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
+import { isPublicChromePath } from '../utils/navigation'
 import { CartDrawer } from './CartDrawer'
 import { Navbar } from './Navbar'
 
 export function Layout() {
+  const { user } = useAuth()
+  const location = useLocation()
+  const showCartDrawer = Boolean(user && !isPublicChromePath(location.pathname))
+
   return (
     <div className="flex min-h-screen flex-col bg-[var(--tg-bg)] text-[var(--tg-text)] transition-colors duration-200">
       <Navbar />
@@ -15,7 +21,7 @@ export function Layout() {
           &amp; Official MCP Streamable HTTP
         </div>
       </footer>
-      <CartDrawer />
+      {showCartDrawer && <CartDrawer />}
     </div>
   )
 }

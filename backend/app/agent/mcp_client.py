@@ -123,20 +123,26 @@ def _parse_mcp_result(result: Any) -> tuple[bool, dict[str, Any] | None, str | N
     return True, {}, None
 
 
-def _build_inprocess_app():
-    """Minimal ASGI router exposing ONLY `/mcp` for in-process MCP client calls."""
-    from starlette.applications import Starlette
-    from starlette.routing import Route
+_CACHED_INPROCESS_APP = None
 
-    return Starlette(
-        routes=[
-            Route(
-                settings.mcp_server_path,
-                endpoint=authenticated_mcp_app,
-                methods=["GET", "POST", "DELETE", "OPTIONS"],
-            )
-        ]
-    )
+
+def _build_inprocess_app():
+    """Cached minimal ASGI router exposing ONLY `/mcp` for in-process MCP client calls."""
+    global _CACHED_INPROCESS_APP
+    if _CACHED_INPROCESS_APP is None:
+        from starlette.applications import Starlette
+        from starlette.routing import Route
+
+        _CACHED_INPROCESS_APP = Starlette(
+            routes=[
+                Route(
+                    settings.mcp_server_path,
+                    endpoint=authenticated_mcp_app,
+                    methods=["GET", "POST", "DELETE", "OPTIONS"],
+                )
+            ]
+        )
+    return _CACHED_INPROCESS_APP
 
 
 class MCPToolClient:
