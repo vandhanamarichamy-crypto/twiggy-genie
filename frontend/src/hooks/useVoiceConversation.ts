@@ -6,10 +6,14 @@ export type VoiceConversationState =
   | 'idle'
   | 'requesting_mic'
   | 'connecting'
+  | 'reconnecting'
   | 'greeting'
   | 'listening'
   | 'processing'
+  | 'searching_restaurants'
+  | 'checking_preferences'
   | 'speaking'
+  | 'mic_unavailable'
   | 'error'
 
 export interface VoiceTranscriptEntry {
@@ -60,15 +64,18 @@ function buildVoiceWsUrl(): string {
   return `${wsBase}/api/voice/ws`
 }
 
-function cleanTextForVoice(raw: string): string {
+export function cleanTextForVoice(raw: string): string {
   return raw
-    .replace(/CNF-[A-Z0-9]+/gi, 'confirmation code on screen')
+    .replace(/CNF-[A-Z0-9]+/gi, 'the confirmation code on screen')
     .replace(/ORD-[A-Z0-9-]+/gi, 'your order')
+    .replace(/\(\s*`?[RD]\d{3,5}`?\s*\)/gi, '')
+    .replace(/\b[RD]\d{3,5}\b/g, '')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/[#*_~]+/g, '')
     .replace(/\n+/g, '. ')
     .replace(/\s+/g, ' ')
+    .replace(/\.\s*\./g, '.')
     .trim()
 }
 
@@ -140,6 +147,10 @@ export function useVoiceConversation({
   const noSpeechCountRef = useRef(0)
   const pausedNoSpeechRef = useRef(false)
   const lastSentUserTextRef = useRef('')
+  const reconnectAttemptsRef = useRef(0)
+  const reconnectTimerRef = useRef<number | null>(null)
+  const progressTimerRef = useRef<number | null>(null)
+  const manualCloseRef = useRef(false)
 
   const onFallbackRef = useRef(onFallbackChat)
   const onAgentResponseRef = useRef(onAgentResponse)
@@ -181,6 +192,14 @@ export function useVoiceConversation({
       window.clearTimeout(resumeTimerRef.current)
       resumeTimerRef.current = null
     }
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current)
+      reconnectTimerRef.current = null
+    }
+    if (progressTimerRef.current !== null) {
+      window.clearTimeout(progressTimerRef.current)
+      progressTimerRef.current = null
+    }
   }, [])
 
   const abortRecognition = useCallback(() => {
@@ -211,6 +230,7 @@ export function useVoiceConversation({
     wsReadyRef.current = false
     const ws = wsRef.current
     wsRef.current = null
+    manualCloseRef.current = true
     if (ws) {
       ws.onopen = null
       ws.onmessage = null
@@ -348,6 +368,17 @@ export function useVoiceConversation({
         { id: `u-${Date.now()}-${prev.length}`, role: 'user', content: text, timestamp: nowLabel() },
       ])
       setPhase('processing')
+      if (progressTimerRef.current !== null) {
+        window.clearTimeout(progressTimerRef.current)
+      }
+      progressTimerRef.current = window.setTimeout(() => {
+        if (!activeRef.current || !submissionLockRef.current) return
+        setPhase('checking_preferences')
+        progressTimerRef.current = window.setTimeout(() => {
+          if (!activeRef.current || !submissionLockRef.current) return
+          setPhase('searching_restaurants')
+        }, 1200)
+      }, 900)
 
       // Primary path: authenticated backend WebSocket /api/voice/ws
       const ws = wsRef.current
@@ -390,7 +421,13 @@ export function useVoiceConversation({
 
   const beginListening = useCallback(() => {
     if (!activeRef.current) return
-    if (submissionLockRef.current || stateRef.current === 'speaking' || stateRef.current === 'greeting') {
+    if (
+      submissionLockRef.current ||
+      stateRef.current === 'speaking' ||
+      stateRef.current === 'greeting' ||
+      stateRef.current === 'searching_restaurants' ||
+      stateRef.current === 'checking_preferences'
+    ) {
       return
     }
 
@@ -506,6 +543,7 @@ export function useVoiceConversation({
     }
 
     setPhase('connecting')
+    manualCloseRef.current = false
     let settled = false
 
     const fallbackStart = () => {
@@ -542,13 +580,31 @@ export function useVoiceConversation({
             if (typeof msg.conversation_id === 'string' && msg.conversation_id) {
               convIdRef.current = msg.conversation_id
             }
-            const greeting =
-              typeof msg.greeting === 'string' && msg.greeting
-                ? msg.greeting
-                : "Hi! I'm Twiggy Genie. What would you like to eat today?"
-            speakThenListen(greeting, 'greeting')
+            const wasReconnect = reconnectAttemptsRef.current > 0
+            reconnectAttemptsRef.current = 0
+            if (wasReconnect) {
+              setPhase('listening')
+              scheduleResumeListening(250)
+            } else {
+              const greeting =
+                typeof msg.greeting === 'string' && msg.greeting
+                  ? msg.greeting
+                  : "Hi! I'm Twiggy Genie. What would you like to eat today?"
+              speakThenListen(greeting, 'greeting')
+            }
           } else if (msg.type === 'status' && msg.status === 'processing') {
             setPhase('processing')
+      if (progressTimerRef.current !== null) {
+        window.clearTimeout(progressTimerRef.current)
+      }
+      progressTimerRef.current = window.setTimeout(() => {
+        if (!activeRef.current || !submissionLockRef.current) return
+        setPhase('checking_preferences')
+        progressTimerRef.current = window.setTimeout(() => {
+          if (!activeRef.current || !submissionLockRef.current) return
+          setPhase('searching_restaurants')
+        }, 1200)
+      }, 900)
           } else if (msg.type === 'response') {
             handleAgentPayload(msg as unknown as ChatResponse)
           } else if (msg.type === 'error') {
@@ -573,8 +629,26 @@ export function useVoiceConversation({
       ws.onclose = () => {
         window.clearTimeout(connectTimer)
         wsReadyRef.current = false
-        if (!settled && activeRef.current) {
+        if (!activeRef.current || manualCloseRef.current) return
+        if (!settled) {
           fallbackStart()
+          return
+        }
+        // Mid-conversation drop: attempt bounded reconnect before falling back to REST.
+        if (reconnectAttemptsRef.current < 2) {
+          reconnectAttemptsRef.current += 1
+          const backoff = 800 * reconnectAttemptsRef.current
+          setPhase('reconnecting')
+          reconnectTimerRef.current = window.setTimeout(() => {
+            if (!activeRef.current || manualCloseRef.current) return
+            openWebSocketAndGreet()
+          }, backoff)
+        } else {
+          setTransport('rest_fallback')
+          if (!submissionLockRef.current && stateRef.current === 'reconnecting') {
+            setPhase('listening')
+            scheduleResumeListening(300)
+          }
         }
       }
     } catch {
@@ -598,9 +672,9 @@ export function useVoiceConversation({
     if (!sttSupported) {
       activeRef.current = false
       setError(
-        'Your browser does not support Web Speech Recognition. Please try Google Chrome or Microsoft Edge, or use text chat.',
+        'Voice input isn\'t available in this browser. Switch to Chrome or Edge, or continue with text chat.',
       )
-      setPhase('error')
+      setPhase('mic_unavailable')
       return
     }
 
@@ -610,12 +684,16 @@ export function useVoiceConversation({
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
         // Release probe track immediately so Web Speech API binds the mic cleanly.
         stream.getTracks().forEach((t) => t.stop())
-      } catch {
+      } catch (err) {
         activeRef.current = false
+        const name = err instanceof Error ? err.name : ''
+        const isUnavailable = name === 'NotFoundError' || name === 'NotReadableError' || name === 'DevicesNotFoundError'
         setError(
-          'Microphone permission was denied or unavailable. Please allow microphone access to start a live voice conversation.',
+          isUnavailable
+            ? 'No working microphone was detected. Connect a microphone or continue using text chat.'
+            : 'Microphone permission was denied. Allow microphone access in your browser settings to talk with Genie.',
         )
-        setPhase('error')
+        setPhase(isUnavailable ? 'mic_unavailable' : 'error')
         return
       }
     }
@@ -656,6 +734,14 @@ export function useVoiceConversation({
     })
   }, [cancelSpeech, scheduleResumeListening, setPhase])
 
+  const stopSpeaking = useCallback(() => {
+    cancelSpeech()
+    if (activeRef.current && (stateRef.current === 'speaking' || stateRef.current === 'greeting')) {
+      setPhase('listening')
+      scheduleResumeListening(200)
+    }
+  }, [cancelSpeech, scheduleResumeListening, setPhase])
+
   const resumeListening = useCallback(() => {
     activeRef.current = true
     noSpeechCountRef.current = 0
@@ -690,6 +776,7 @@ export function useVoiceConversation({
     start,
     stop,
     toggleMute,
+    stopSpeaking,
     resumeListening,
   }
 }

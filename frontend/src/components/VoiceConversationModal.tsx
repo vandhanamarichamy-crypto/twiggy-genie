@@ -28,6 +28,7 @@ interface VoiceConversationModalProps {
   pausedNoSpeech: boolean
   onClose: () => void
   onToggleMute: () => void
+  onStopSpeaking?: () => void
   onResume: () => void
 }
 
@@ -48,37 +49,61 @@ const PHASE_META: Record<
     ringBg: 'bg-[#C8102E]/35 tg-orb-pulse',
   },
   connecting: {
-    label: 'Connecting to Genie…',
-    sub: 'Opening authenticated voice session.',
+    label: 'Connecting…',
+    sub: 'Starting your voice conversation.',
     orbBg: 'from-[#A30D26] to-[#C8102E]',
     ringBg: 'bg-[#C8102E]/35 tg-orb-pulse',
   },
+  reconnecting: {
+    label: 'Reconnecting…',
+    sub: 'Restoring your voice connection automatically.',
+    orbBg: 'from-amber-700 to-amber-500',
+    ringBg: 'bg-amber-400/25 tg-orb-pulse',
+  },
   greeting: {
-    label: 'Genie is greeting you…',
+    label: 'Speaking',
     sub: 'Listening starts automatically when Genie finishes.',
     orbBg: 'from-[#C8102E] to-[#C8102E]',
     ringBg: 'bg-[#FFF1F3]/40 tg-orb-pulse',
   },
   listening: {
-    label: 'Listening…',
+    label: 'Listening',
     sub: 'Speak naturally — Genie detects pauses automatically.',
     orbBg: 'from-[#C8102E] to-[#C8102E]',
     ringBg: 'bg-[#FFF1F3]/45 tg-orb-pulse',
   },
   processing: {
-    label: 'Genie is thinking…',
-    sub: 'Checking database, MCP tools & safety guardrails.',
+    label: 'Thinking',
+    sub: 'Understanding your request.',
+    orbBg: 'from-[#7F0A1D] to-[#C8102E]',
+    ringBg: 'bg-[#C8102E]/40 animate-pulse',
+  },
+  checking_preferences: {
+    label: 'Checking preferences',
+    sub: 'Making sure options match your diet and allergies.',
+    orbBg: 'from-[#7F0A1D] to-[#C8102E]',
+    ringBg: 'bg-[#C8102E]/40 animate-pulse',
+  },
+  searching_restaurants: {
+    label: 'Searching restaurants',
+    sub: 'Finding open kitchens and eligible dishes near you.',
     orbBg: 'from-[#7F0A1D] to-[#C8102E]',
     ringBg: 'bg-[#C8102E]/40 animate-pulse',
   },
   speaking: {
-    label: 'Genie is speaking…',
-    sub: 'Microphone paused to avoid echo.',
+    label: 'Speaking',
+    sub: 'Microphone paused while Genie speaks to avoid echo.',
     orbBg: 'from-[#C8102E] to-[#C8102E]',
     ringBg: 'bg-[#FFF1F3]/50 tg-orb-pulse',
   },
+  mic_unavailable: {
+    label: 'Microphone unavailable',
+    sub: 'You can continue ordering anytime in text chat.',
+    orbBg: 'from-stone-600 to-stone-500',
+    ringBg: 'bg-stone-400/20',
+  },
   error: {
-    label: 'Connection or Mic Issue',
+    label: 'Microphone unavailable',
     sub: 'Review the message below or return to text chat.',
     orbBg: 'from-rose-700 to-rose-500',
     ringBg: 'bg-rose-400/25',
@@ -98,6 +123,7 @@ export function VoiceConversationModal({
   pausedNoSpeech,
   onClose,
   onToggleMute,
+  onStopSpeaking,
   onResume,
 }: VoiceConversationModalProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -153,6 +179,13 @@ export function VoiceConversationModal({
 
   const meta = PHASE_META[state]
   const showWave = state === 'listening' || state === 'speaking' || state === 'greeting'
+  const isBusy =
+    state === 'processing' ||
+    state === 'connecting' ||
+    state === 'reconnecting' ||
+    state === 'checking_preferences' ||
+    state === 'searching_restaurants'
+  const isSpeaking = state === 'speaking' || state === 'greeting'
 
   return (
     <div
@@ -182,10 +215,12 @@ export function VoiceConversationModal({
               Twiggy Genie Live Voice
             </h2>
             <p className="flex items-center gap-1.5 text-[11px] text-[#FFF1F3]/70">
-              <Wifi className="h-3 w-3 text-[#C8102E]" />
-              {transport === 'websocket'
-                ? 'Authenticated WebSocket (/api/voice/ws)'
-                : 'REST /api/chat Fallback'}
+              <Wifi className={`h-3 w-3 ${state === 'reconnecting' ? 'text-amber-300' : 'text-[#C8102E]'}`} />
+              {state === 'reconnecting'
+                ? 'Reconnecting…'
+                : transport === 'websocket'
+                  ? 'Live voice connected'
+                  : 'Voice ready'}
             </p>
           </div>
         </div>
@@ -205,10 +240,10 @@ export function VoiceConversationModal({
         {/* Left/Center: Animated Voice Orb */}
         <section className="flex flex-col items-center justify-center text-center lg:col-span-7">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#FFF1F3]/20 bg-[#C8102E]/35 px-4 py-1.5 text-xs font-semibold text-[#FFF1F3]">
-            {state === 'processing' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {state === 'listening' && <Mic className="h-3.5 w-3.5" />}
-            {(state === 'speaking' || state === 'greeting') && <Volume2 className="h-3.5 w-3.5" />}
-            {state === 'error' && <AlertCircle className="h-3.5 w-3.5 text-rose-300" />}
+            {isSpeaking && <Volume2 className="h-3.5 w-3.5" />}
+            {(state === 'error' || state === 'mic_unavailable') && <AlertCircle className="h-3.5 w-3.5 text-rose-300" />}
             <span>{pausedNoSpeech ? 'Paused — no speech detected' : meta.label}</span>
           </div>
 
@@ -233,9 +268,9 @@ export function VoiceConversationModal({
                     />
                   ))}
                 </div>
-              ) : state === 'processing' || state === 'connecting' ? (
+              ) : isBusy ? (
                 <Loader2 className="h-10 w-10 animate-spin text-[#FFFFFF]" />
-              ) : state === 'error' ? (
+              ) : state === 'error' || state === 'mic_unavailable' ? (
                 <AlertCircle className="h-10 w-10 text-rose-200" />
               ) : (
                 <Mic className="h-10 w-10 text-[#FFFFFF]" />
@@ -257,6 +292,16 @@ export function VoiceConversationModal({
 
           {/* Controls */}
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            {isSpeaking && onStopSpeaking && (
+              <button
+                type="button"
+                onClick={onStopSpeaking}
+                className="inline-flex items-center gap-2 rounded-full border border-[#FFF1F3]/30 bg-white/15 px-5 py-3 text-xs font-bold text-white transition hover:bg-white/25"
+              >
+                <Mic className="h-4 w-4" /> Stop Speaking
+              </button>
+            )}
+
             {(pausedNoSpeech || state === 'error' || state === 'idle') && sttSupported && (
               <button
                 type="button"
@@ -327,12 +372,9 @@ export function VoiceConversationModal({
         </aside>
       </main>
 
-      {/* Honest technical disclosure footer */}
-      <footer className="relative z-10 border-t border-[#FFF1F3]/10 px-5 py-2.5 text-center text-[10px] text-[#FFF1F3]/55">
-        Hands-free voice loop uses authenticated WebSocket (/api/voice/ws) + LangGraph/Gemini/MCP +
-        browser Speech Recognition &amp; Speech Synthesis (native Gemini Live audio{' '}
-        <code className="font-mono">bidiGenerateContent</code> is not enabled on the current API key).
-        Orders always require explicit confirmation.
+      {/* Clean customer-friendly confirmation note (technical details live in Project Walkthrough) */}
+      <footer className="relative z-10 border-t border-[#FFF1F3]/10 px-5 py-2.5 text-center text-[11px] text-[#FFF1F3]/65">
+        Orders always require your explicit confirmation before placement. Switch back to text chat anytime.
       </footer>
     </div>
   )

@@ -58,12 +58,12 @@ interface UiMessage {
 }
 
 const SUGGESTED_PROMPTS = [
+  'What is currently available in Bengaluru?',
   'I want to eat chaat',
+  'Suggest something spicy',
   'I want two plates of pani puri',
-  'Track my latest order',
-  'Find me good vegetarian restaurants in Bengaluru',
   'Show my cart',
-  'Place my order',
+  'Track my latest order',
 ]
 
 function renderFormattedLine(text: string): React.ReactNode {
@@ -973,6 +973,7 @@ export function ChatPage() {
         pausedNoSpeech={voiceMode.pausedNoSpeech}
         onClose={voiceMode.stop}
         onToggleMute={voiceMode.toggleMute}
+        onStopSpeaking={voiceMode.stopSpeaking}
         onResume={voiceMode.resumeListening}
       />
     </div>

@@ -483,10 +483,10 @@ export function ProjectWalkthroughPage() {
 
           <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { value: '185 / 185', label: 'Backend pytest Passed', sub: 'Auth, MCP, Safety, Budget, Multi-turn, Safe Picks' },
+              { value: '308 / 308', label: 'Backend pytest Passed', sub: 'Auth, MCP, Safety, Budget, Multi-turn, Voice, Checkout' },
               { value: '40 / 40', label: 'Eval Intents Passed (100%)', sub: '13 unique texts, 27 repeated templates' },
               { value: '0', label: 'Guardrail Violations', sub: 'Diet, allergens, budget & confirmation enforced' },
-              { value: '1,405.8 ms', label: 'Avg Eval Latency', sub: 'P95: 4,112.6 ms • 0.45 avg MCP tools' },
+              { value: '272.7 ms', label: 'Warm Local Avg Latency', sub: 'Deterministic/MCP only (no LLM network). Live Gemini eval burst: 1,405.8 ms avg (P95: 4,112.6 ms).' },
             ].map((m) => (
               <div
                 key={m.label}
@@ -502,12 +502,15 @@ export function ProjectWalkthroughPage() {
           </div>
 
           <p className="mt-4 rounded-2xl border border-[#ECE6E8] bg-[#F5F5F5] px-4 py-3 text-xs text-[#5A464C] dark:border-[#2D2D33] dark:bg-[#1A1A1E] dark:text-[#C4C4CC]">
-            <strong>Transparent engine split (last 40-intent eval burst):</strong>{' '}
+            <strong>Local vs live benchmarks:</strong> Warm local latency (<code>272.7 ms</code> avg /{' '}
+            <code>234.8 ms</code> median) reflects deterministic/MCP routing only with no external
+            LLM network round-trip. In the last 40-intent live eval burst,{' '}
             <code>18</code> intents executed on live Gemini (<code>gemini-3.5-flash-lite</code>) and{' '}
             <code>22</code> used <code>deterministic_fallback</code> due to transient Google API{' '}
-            <code>HTTP 429</code> rate limits during rapid back-to-back evaluation. Token cost is
-            omitted rather than estimated because per-request token counts are not persisted by{' '}
-            <code>/api/chat</code>.
+            <code>HTTP 429</code> rate limits (<code>1,405.8 ms</code> avg,{' '}
+            <code>4,112.6 ms</code> P95). Live production response times additionally include
+            network transit and free-tier cold-start wakeups. Token cost is omitted rather than
+            estimated because per-request token counts are not persisted by <code>/api/chat</code>.
           </p>
         </section>
 

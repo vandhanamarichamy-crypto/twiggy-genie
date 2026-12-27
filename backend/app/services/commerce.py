@@ -778,6 +778,64 @@ def search_dishes_with_diagnostics(
     available_in_cities = sorted(
         {r.city for _d, r in open_rows if not clean_city or r.city != clean_city}
     )
+    # If zero open matches exist in the user's city, inspect open matches in other cities
+    # so we can honestly tell a Vegan/allergic user if the dish is ALSO incompatible with
+    # their profile (e.g., Paneer Tikka contains dairy for a Vegan user).
+    other_city_safety_notes: list[str] = []
+    if open_rows and clean_city and not any(r.city == clean_city for _d, r in open_rows):
+        other_rows = [(d, r) for d, r in open_rows if r.city != clean_city]
+        if other_rows:
+            reasons_seen: list[set[str]] = []
+            for d, r in other_rows:
+                oth_item = _dish_response(
+                    dish=d,
+                    restaurant=r,
+                    user=user,
+                    extra_excluded_allergens=clean_excluded,
+                    check_open=False,
+                    diet_override=clean_diet,
+                    jain_only=jain_only,
+                    vegan_only=vegan_only,
+                    no_onion_garlic=no_onion_garlic,
+                )
+                if oth_item.safety is None or oth_item.safety.allowed:
+                    reasons_seen = []
+                    break
+                reasons_seen.append(set(oth_item.safety.reasons))
+            if reasons_seen:
+                joined_oth = " ".join(sorted(set().union(*reasons_seen))).lower()
+                is_vegan_eff = bool(
+                    vegan_only
+                    or (user is not None and bool((user.food_preferences or {}).get("vegan")))
+                    or (clean_diet == "vegan")
+                )
+                merged_algs = sorted(
+                    {a.lower() for a in (clean_excluded or [])}
+                    | {a.lower() for a in ((user.allergens or []) if user is not None else [])}
+                )
+                if is_vegan_eff and (
+                    "dairy" in joined_oth or "paneer" in " ".join(d.name.lower() for d, _ in other_rows)
+                ):
+                    other_city_safety_notes.append(
+                        "contains dairy, so it isn't compatible with your Vegan preference"
+                    )
+                elif merged_algs:
+                    matched_algs = [
+                        format_allergen_label(a)
+                        for a in merged_algs
+                        if any(isinstance(d.allergens, list) and a in [x.lower() for x in d.allergens] for d, _ in other_rows)
+                    ]
+                    if matched_algs:
+                        other_city_safety_notes.append(
+                            f"contains {', '.join(matched_algs)}, which you're avoiding"
+                        )
+                elif "jain" in joined_oth or "onion" in joined_oth or "garlic" in joined_oth:
+                    other_city_safety_notes.append("isn't Jain-friendly")
+                elif "seafood" in joined_oth or "meat" in joined_oth or "veg" in joined_oth:
+                    eff_diet_label = str(clean_diet or (user.diet if user else "dietary")).title()
+                    other_city_safety_notes.append(
+                        f"isn't compatible with your {eff_diet_label} preference"
+                    )
 
     city_rows = (
         [row for row in open_rows if row[1].city == clean_city]
@@ -899,6 +957,7 @@ def search_dishes_with_diagnostics(
         "closed_matches": closed_matches,
         "city_closed_matches": city_closed_matches,
         "available_in_cities": available_in_cities,
+        "other_city_safety_notes": other_city_safety_notes,
         "city_matches": city_matches,
         "excluded_by_safety": excluded_by_safety,
         "missing_allergen_matches": missing_allergen_matches,

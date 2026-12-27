@@ -414,6 +414,7 @@ def call_dish_search_service(
             "closed_matches": diag["closed_matches"],
             "city_closed_matches": diag.get("city_closed_matches", 0),
             "available_in_cities": diag.get("available_in_cities", []),
+            "other_city_safety_notes": diag.get("other_city_safety_notes", []),
             "city_matches": diag["city_matches"],
             "excluded_by_safety": diag["excluded_by_safety"],
             "missing_allergen_matches": diag.get("missing_allergen_matches", 0),

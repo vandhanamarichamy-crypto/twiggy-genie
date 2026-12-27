@@ -186,7 +186,9 @@ def _extract_budget_spec(text: str) -> dict[str, Any]:
         r"(?:maximum|max)\s+(?:total\s+)?(?:budget\s+)?(?:including\s+delivery\s+|with\s+delivery\s+|all[- ]?in\s+)?(?:is\s+|of\s+|at\s+)?(?:rs\.?|inr|₹)\s*(\d{2,5})",
         r"(?:total\s+budget|subtotal|budget)\s*(?:including\s+delivery\s+|with\s+delivery\s+)?(?:is\s+|of\s+)?(?:rs\.?|inr|₹)\s*(\d{2,5})",
         r"(?:under|below|less\s+than|within|upto|up\s+to|at\s+most|not\s+more\s+than|no\s+more\s+than)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})",
-        r"(?:rs\.?|inr|₹)\s*(\d{2,5})\s*(?:each|per\s+dish|per\s+item|total|all[- ]?in|including\s+delivery|with\s+delivery|max(?:imum)?)\b",
+        r"(?:rs\.?|inr|₹)\s*(\d{2,5})\s*(?:each|per\s+dish|per\s+item|total|all[- ]?in|including\s+delivery|with\s+delivery|max(?:imum)?|instead)\b",
+        r"(?:what\s+about|how\s+about|make\s+it|try|change\s+(?:it\s+)?to)\s+(?:rs\.?|inr|₹)\s*(\d{2,5})\b",
+        r"(?:what\s+about|how\s+about)\s+(\d{2,5})\s*(?:rupees|rs|inr)\b",
     ):
         m = re.search(pat, lower)
         if m:
@@ -299,7 +301,7 @@ def _is_followup_edit(text: str, prev: dict[str, Any]) -> bool:
 
 
 def _extract_dish_replacement_phrase(text: str) -> str | None:
-    """Detect explicit dish swaps like 'Actually show dosa instead'."""
+    """Detect explicit dish swaps like 'Actually show dosa instead' or 'Actually, show me biryani'."""
     m = re.search(
         r"(?:actually|instead|show|try|find|want)\s+(?:me\s+)?([a-zA-Z][a-zA-Z\s]{1,30}?)\s+instead\b",
         text,
@@ -308,6 +310,16 @@ def _extract_dish_replacement_phrase(text: str) -> str | None:
     if m:
         cleaned = _extract_dish_phrase_for_add(m.group(1))
         if cleaned:
+            return cleaned
+    # Also handle "Actually, show me biryani" / "Actually I want dosa" (no trailing "instead").
+    m2 = re.search(
+        r"^\s*(?:actually|no,?\s*instead|instead)[,\s]+(?:show|give|get|find|try|i\s+want|want|order|make\s+it)\s+(?:me\s+|some\s+)?([a-zA-Z][a-zA-Z\s]{1,28}?)(?:[.!?]|$)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if m2:
+        cleaned = _extract_dish_phrase_for_add(m2.group(1))
+        if cleaned and not any(w in cleaned.lower() for w in ("less", "more", "spicy", "cheaper", "faster", "under", "budget", "rupees")):
             return cleaned
     return None
 
@@ -480,18 +492,40 @@ def _extract_ordinal_index(text: str) -> int | None:
 
 
 def _extract_category_intent_params(text: str) -> dict[str, Any] | None:
-    """Map natural category/mood food requests to real menu metadata filters."""
+    """Map natural category/mood/availability food requests to real menu metadata filters."""
     lower = text.lower().strip()
-    if any(p in lower for p in ("show me more", "what else", "more options", "other options", "different options", "suggest something else", "instead of that")):
+    if any(p in lower for p in ("show me more", "what else", "more options", "other options", "different options", "suggest something else", "instead of that", "something different")):
         return {"_wants_more": True}
+    if any(
+        p in lower
+        for p in (
+            "currently available",
+            "what is available",
+            "what's available",
+            "whats available",
+            "available right now",
+            "available now",
+            "what is open",
+            "what's open",
+            "whats open",
+            "open right now",
+            "open restaurants",
+            "restaurants open",
+            "restaurants available",
+            "what can i order",
+        )
+    ):
+        return {"_is_category": True, "_open_picks": True, "_general_discovery": True}
+    if any(p in lower for p in ("surprise me", "i am hungry", "i'm hungry", "im hungry")):
+        return {"_is_category": True, "_open_picks": True, "_general_discovery": True}
     if any(p in lower for p in ("healthy breakfast", "light breakfast")):
         return {"cuisine": "Healthy", "max_spice": 2, "_is_category": True}
     if any(p in lower for p in ("affordable snack", "cheap snack", "budget snack")):
         return {"cuisine": "Street Food", "max_price": 200.0, "budget_scope": "dish", "_is_category": True}
+    if any(p in lower for p in ("something affordable", "affordable food", "cheap food", "budget food", "affordable meal")):
+        return {"max_price": 250.0, "budget_scope": "dish", "_is_category": True}
     if "street food" in lower:
         return {"cuisine": "Street Food", "_is_category": True}
-    if any(p in lower for p in ("what is available right now", "what's available right now", "whats available right now", "available right now", "i am hungry", "i'm hungry", "im hungry")):
-        return {"_is_category": True, "_open_picks": True}
     if any(p in lower for p in ("something light", "light meal", "light food", "light lunch", "light dinner")):
         return {"max_spice": 2, "_is_category": True}
     if any(p in lower for p in ("something spicy", "spicy food", "spicy dish", "want spicy")):
@@ -976,6 +1010,21 @@ def _try_fast_deterministic_intent(message: str) -> tuple[str, dict[str, Any]] |
     if cleaned in {"hi", "hello", "hey", "help", "what can you do", "menu help"}:
         return "greeting_or_help", {}
 
+    # Unambiguous general availability questions (always clear prior dish constraint,
+    # skip redundant 6–8s Gemini round-trip, and run real MCP search_restaurants!).
+    avail_match = re.match(
+        r"^(?:what(?:'s| is) (?:currently )?available|what restaurants are open|show (?:me )?open restaurants)"
+        r"(?:\s+(?:in|near)\s+([a-zA-Z\s]+?))?(?:\s+right now|\s+now)?$",
+        cleaned,
+    )
+    if avail_match:
+        raw_city = (avail_match.group(1) or "").strip()
+        city_val = _extract_city(f"in {raw_city}") if raw_city else None
+        out_p: dict[str, Any] = {"_is_category": True, "_open_picks": True, "_general_discovery": True}
+        if city_val:
+            out_p["city"] = city_val
+        return "search_restaurants", out_p
+
     return None
 
 
@@ -1038,8 +1087,46 @@ def _merge_turn_constraints(
     if effective_intent not in discovery_intents and not is_followup:
         return effective_intent, effective_params, prev, False
 
-    # Decide whether to inherit prior active constraints or start a fresh constraint set.
+    # Decide whether this turn carries a new dish query.
     has_new_query = bool(effective_params.get("query") or effective_params.get("dish_name") or swap_dish)
+
+    # Detect general discovery / availability questions ("What is currently available in Bangalore?"):
+    # ALWAYS clear previous dish/cuisine/restaurant/budget/spice constraints while NEVER clearing
+    # persistent profile diet/allergens!
+    cat_detect = _extract_category_intent_params(raw_message) or {}
+    is_general_discovery = bool(
+        effective_params.get("_general_discovery")
+        or cat_detect.get("_general_discovery")
+        or (effective_params.get("_open_picks") and not has_new_query)
+    )
+    if is_general_discovery and not budget_spec and not swap_dish and not wants_cheaper and not wants_spicier and not wants_milder and not wants_faster:
+        fresh: dict[str, Any] = {}
+        if effective_params.get("city"):
+            fresh["city"] = effective_params["city"]
+        elif user_profile.get("city"):
+            fresh["city"] = user_profile["city"]
+        if effective_params.get("exclude_allergens"):
+            fresh["exclude_allergens"] = sorted(set(effective_params["exclude_allergens"]))
+        for flag in ("jain_only", "vegan_only", "no_onion_garlic"):
+            if effective_params.get(flag):
+                fresh[flag] = True
+        fresh["_is_category"] = True
+        fresh["_open_picks"] = True
+        fresh["_general_discovery"] = True
+        # Clear stale constraint keys explicitly from effective_params as well.
+        for stale_key in (
+            "query", "dish_name", "cuisine", "restaurant_id", "restaurant_name",
+            "max_price", "max_subtotal", "max_total_budget", "budget_scope",
+            "min_spice", "max_spice", "max_eta_minutes", "people_count", "per_person_budget",
+        ):
+            effective_params.pop(stale_key, None)
+        for k, v in fresh.items():
+            effective_params[k] = v
+        # Keep stored memory clean (no internal flags or stale dish query!)
+        stored_clean = {k: v for k, v in fresh.items() if not k.startswith("_")}
+        return effective_intent, effective_params, stored_clean, stored_clean != prev
+
+    # Decide whether to inherit prior active constraints or start a fresh constraint set.
     inherit_prev = bool(
         prev
         and (
@@ -1071,6 +1158,9 @@ def _merge_turn_constraints(
     if swap_dish:
         merged["query"] = swap_dish
         merged.pop("restaurant_id", None)
+        merged.pop("restaurant_name", None)
+        if not effective_params.get("cuisine"):
+            merged.pop("cuisine", None)
     elif effective_params.get("query"):
         # Clean stray filler words out of LLM query on follow-ups ("same constraints" etc.)
         cleaned_q = _extract_dish_phrase_for_add(str(effective_params["query"]))
@@ -1179,6 +1269,8 @@ def _merge_turn_constraints(
     # Copy merged constraint fields back into `effective_params` for downstream execution.
     if effective_params.get("_wants_more"):
         merged.pop("query", None)
+    if effective_params.get("_general_discovery") and effective_intent == "search_restaurants":
+        effective_params.pop("query", None)
     if effective_params.get("_is_category"):
         merged.pop("query", None)
         effective_params.pop("query", None)
@@ -1276,6 +1368,15 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         fast_route = _try_fast_deterministic_intent(msg)
         if fast_route is not None:
             fast_intent, fast_params = fast_route
+            fast_intent, fast_params, next_active, constraints_changed = _merge_turn_constraints(
+                prev_constraints=mem.get("active_constraints") or {},
+                turn_params=fast_params,
+                raw_message=msg,
+                intent=fast_intent,
+                user_profile=profile,
+            )
+            if constraints_changed:
+                mem["active_constraints"] = next_active
             timing["intent_llm_ms"] = 0.0
             return {
                 "intent": fast_intent,
@@ -1286,6 +1387,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 "fallback_reason": None,
                 "timing_ms": timing,
                 "gemini_calls_made": calls_made,
+                "updated_memory_state": mem,
             }
 
         # Try Gemini Flash first when configured (single cached call, thinking_budget=0).
@@ -1466,7 +1568,16 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
         turn_jain = bool(params.get("jain_only") or profile.get("diet") == "jain")
         turn_vegan = bool(params.get("vegan_only") or profile.get("is_vegan") or profile.get("diet") == "vegan")
         turn_nog = bool(params.get("no_onion_garlic") or turn_jain)
-        turn_excl_algs = list(params.get("exclude_allergens") or []) or None
+        # Always include authenticated profile allergens alongside per-turn allergens
+        # so BOTH backend enforcement AND execution traces explicitly show them!
+        merged_turn_algs = sorted(
+            {
+                str(a).strip().lower()
+                for a in (list(profile.get("allergens") or []) + list(params.get("exclude_allergens") or []))
+                if str(a).strip()
+            }
+        )
+        turn_excl_algs = merged_turn_algs or None
         turn_max_price = params.get("max_price")
         turn_max_subtotal = params.get("max_subtotal")
         turn_max_total_budget = params.get("max_total_budget")
@@ -1786,28 +1897,29 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 found_dishes = (d_data or {}).get("dishes") or [] if d_ok else []
 
                 if found_dishes:
-                    # For category requests with no specific dish query, diversify across restaurants/dishes.
-                    # Never replace ETA-constrained results with un-ETA-filtered recommendations!
-                    if not query_text and params.get("_is_category") and params.get("max_eta_minutes") is None:
-                        rec_ok, rec_data, rec_trace = call_recommendations_service(
-                            db=db,
-                            user=user,
-                            city=eff_city,
-                            cuisine=params.get("cuisine"),
-                            max_price=turn_max_price,
-                            max_total_budget=turn_max_total_budget,
-                            existing_cart_subtotal=existing_cart_subtotal,
-                            min_spice=params.get("min_spice"),
-                            max_spice=max_spice,
-                            jain_only=turn_jain,
-                            vegan_only=turn_vegan,
-                            no_onion_garlic=turn_nog,
-                            exclude_allergens=turn_excl_algs,
-                            limit=5,
-                        )
-                        if rec_ok and (rec_data or {}).get("recommendations"):
-                            traces.append(rec_trace)
-                            found_dishes = [r["dish"] for r in rec_data["recommendations"]]
+                    # For category requests with no specific dish query, diversify in-memory across
+                    # restaurants and base dish names — avoids a redundant DB scan (~150–450ms) and
+                    # strictly preserves ALL ETA, budget, spice, diet, and allergen filters!
+                    if not query_text and params.get("_is_category") and len(found_dishes) > 1:
+                        diverse: list[dict[str, Any]] = []
+                        rest_counts: dict[str, int] = {}
+                        seen_bases: set[str] = set()
+                        for cand in found_dishes:
+                            rid = str(cand.get("restaurant_id") or "")
+                            bname = _base_dish_name(cand.get("name", ""))
+                            if bname not in seen_bases and rest_counts.get(rid, 0) < 1:
+                                diverse.append(cand)
+                                seen_bases.add(bname)
+                                rest_counts[rid] = rest_counts.get(rid, 0) + 1
+                        if len(diverse) < min(5, len(found_dishes)):
+                            used_ids = {d["id"] for d in diverse}
+                            for cand in found_dishes:
+                                if cand["id"] not in used_ids:
+                                    diverse.append(cand)
+                                    used_ids.add(cand["id"])
+                                if len(diverse) >= 5:
+                                    break
+                        found_dishes = diverse
                     dish_cards = [{**d, "suggested_quantity": sugg_qty} for d in found_dishes[:6]]
                     outputs["discovered_dishes"] = dish_cards
                     outputs["suggested_quantity"] = sugg_qty
@@ -1880,6 +1992,7 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                         "closed_matches": int((d_data or {}).get("closed_matches") or 0),
                         "city_closed_matches": int((d_data or {}).get("city_closed_matches") or 0),
                         "available_in_cities": list((d_data or {}).get("available_in_cities") or []),
+                        "other_city_safety_notes": list((d_data or {}).get("other_city_safety_notes") or []),
                         "city_matches": int((d_data or {}).get("city_matches") or 0),
                         "excluded_by_safety": int((d_data or {}).get("excluded_by_safety") or 0),
                         "missing_allergen_matches": int((d_data or {}).get("missing_allergen_matches") or 0),
@@ -2697,9 +2810,15 @@ def _build_langgraph(mcp_client: MCPToolClient, db: Session, user: User):
                 )
             elif diag.get("available_in_cities"):
                 cities_txt = ", ".join(diag["available_in_cities"][:3])
+                safety_notes = list(diag.get("other_city_safety_notes") or [])
+                safety_suffix = (
+                    f" Also, it {'; '.join(safety_notes)}."
+                    if safety_notes
+                    else ""
+                )
                 reply = (
                     f"**{q_label}** {'aren\'t' if is_plural else 'isn\'t'} available from open kitchens in **{city_label}** right now "
-                    f"({'they are' if is_plural else 'it is'} available in {cities_txt})."
+                    f"({'they are' if is_plural else 'it is'} available in {cities_txt}).{safety_suffix}"
                     + alt_block
                 )
             else:

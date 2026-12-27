@@ -205,29 +205,60 @@ function buildQuery(params: Record<string, string | number | boolean | string[] 
 }
 
 export const api = {
-  // Health
-  health: () => request<{ status: string; service: string }>('/health', {}, { skipAuthRedirect: true }),
+  // Health & bounded cold-start readiness check (read-only; NEVER retries mutations!)
+  health: (timeoutMs = 10000) =>
+    request<{ status: string; service: string }>('/health', {}, { skipAuthRedirect: true, timeoutMs }),
+
+  waitForHealth: async ({
+    maxWaitMs = 60000,
+    onAttempt,
+  }: {
+    maxWaitMs?: number
+    onAttempt?: (attempt: number, elapsedMs: number) => void
+  } = {}): Promise<boolean> => {
+    const started = Date.now()
+    let attempt = 0
+    let delayMs = 2000
+    while (Date.now() - started < maxWaitMs) {
+      attempt += 1
+      onAttempt?.(attempt, Date.now() - started)
+      try {
+        const res = await request<{ status: string; service: string }>(
+          '/health',
+          {},
+          { skipAuthRedirect: true, timeoutMs: 12000 },
+        )
+        if (res && (res.status === 'healthy' || res.status === 'ok')) return true
+      } catch {
+        // Server still waking up — bounded backoff below.
+      }
+      if (Date.now() - started + delayMs >= maxWaitMs) break
+      await new Promise((resolve) => window.setTimeout(resolve, delayMs))
+      delayMs = Math.min(5000, Math.round(delayMs * 1.4))
+    }
+    return false
+  },
 
   // Auth
   signup: (payload: { email: string; password: string; confirm_password: string }) =>
     request<TokenResponse>(
       '/api/auth/signup',
       { method: 'POST', body: JSON.stringify(payload) },
-      { skipAuthRedirect: true },
+      { skipAuthRedirect: true, timeoutMs: 45000 },
     ),
 
   refreshToken: (refreshToken: string) =>
     request<TokenResponse>(
       '/api/auth/refresh',
       { method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }) },
-      { skipAuthRedirect: true },
+      { skipAuthRedirect: true, timeoutMs: 25000 },
     ),
 
   login: (email: string, password: string) =>
     request<TokenResponse>(
       '/api/auth/login',
       { method: 'POST', body: JSON.stringify({ email, password }) },
-      { skipAuthRedirect: true },
+      { skipAuthRedirect: true, timeoutMs: 45000 },
     ),
 
   logout: (refreshToken?: string | null) =>

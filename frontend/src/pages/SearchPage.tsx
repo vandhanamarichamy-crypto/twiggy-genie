@@ -68,20 +68,29 @@ export function SearchPage() {
   }, [urlQuery])
 
   const updateUrlParams = (patch: Record<string, string | number | boolean | null>, resetPage = true) => {
-    const next = new URLSearchParams(searchParams)
-    for (const [key, val] of Object.entries(patch)) {
-      if (val === null || val === '' || (key === 'open_only' && val === true)) {
-        next.delete(key)
-      } else {
-        next.set(key, String(val))
-      }
+    if (debounceTimerRef.current && !('q' in patch)) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
     }
-    if (resetPage) {
-      next.delete('page')
-    } else if (next.get('page') === '1') {
-      next.delete('page')
-    }
-    setSearchParams(next, { replace: false })
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        for (const [key, val] of Object.entries(patch)) {
+          if (val === null || val === '' || (key === 'open_only' && val === true)) {
+            next.delete(key)
+          } else {
+            next.set(key, String(val))
+          }
+        }
+        if (resetPage) {
+          next.delete('page')
+        } else if (next.get('page') === '1') {
+          next.delete('page')
+        }
+        return next
+      },
+      { replace: false },
+    )
   }
 
   // Debounce text typing (250ms) and commit to URL (resetting page to 1).
@@ -142,6 +151,8 @@ export function SearchPage() {
         ) {
           return
         }
+        setResults([])
+        setTotal(0)
         setError(err instanceof Error ? err.message : 'Search failed. Please try again.')
       })
       .finally(() => {
@@ -176,6 +187,13 @@ export function SearchPage() {
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
   const startItem = totalCount === 0 ? 0 : (page - 1) * PAGE_SIZE + 1
   const endItem = Math.min(page * PAGE_SIZE, totalCount)
+
+  // If URL page exceeds available pages after filtering, clamp smoothly back to last valid page.
+  useEffect(() => {
+    if (!loading && !error && total !== null && page > totalPages) {
+      updateUrlParams({ page: totalPages > 1 ? totalPages : null }, false)
+    }
+  }, [loading, error, total, page, totalPages])
 
   const goToPage = (target: number) => {
     const clamped = Math.max(1, Math.min(totalPages, target))

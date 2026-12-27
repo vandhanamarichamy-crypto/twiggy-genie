@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { AlertCircle, Loader2, LogIn, Sparkles } from 'lucide-react'
+import { AlertCircle, Loader2, LogIn, RefreshCw, Sparkles } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { api, ApiError } from '../services/api'
 
 // Public competition judge demo credentials (normal user role, no admin privileges).
 export const PUBLIC_DEMO_EMAIL = 'demo@twiggygenie.app'
@@ -21,6 +22,8 @@ export function LoginPage() {
   const [email, setEmail] = useState(isDemoPrefill ? PUBLIC_DEMO_EMAIL : '')
   const [password, setPassword] = useState(isDemoPrefill ? PUBLIC_DEMO_PASSWORD : '')
   const [submitting, setSubmitting] = useState(false)
+  const [wakingMessage, setWakingMessage] = useState<string | null>(null)
+  const [lastAttempt, setLastAttempt] = useState<{ email: string; password: string } | null>(null)
   const submittingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -36,6 +39,8 @@ export function LoginPage() {
     submittingRef.current = true
     setSubmitting(true)
     setError(null)
+    setWakingMessage(null)
+    setLastAttempt({ email: targetEmail, password: targetPassword })
     clearSessionNotice()
     try {
       const loggedInUser = await login(targetEmail.trim().toLowerCase(), targetPassword)
@@ -45,8 +50,41 @@ export function LoginPage() {
         navigate(redirectTo, { replace: true })
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed.')
+      const isColdStart =
+        err instanceof ApiError && (err.status === 0 || err.status === 408 || err.status === 502 || err.status === 503 || err.status === 504)
+      if (isColdStart) {
+        setWakingMessage('Server is waking up — waiting for Twiggy Genie backend to become ready…')
+        const ready = await api.waitForHealth({
+          maxWaitMs: 60000,
+          onAttempt: (_attempt, elapsedMs) => {
+            const secs = Math.max(1, Math.round(elapsedMs / 1000))
+            setWakingMessage(`Starting up Twiggy Genie server… (${secs}s elapsed, free-tier cold starts can take up to 60s)`)
+          },
+        })
+        if (ready) {
+          setWakingMessage('Backend is ready — completing sign-in…')
+          try {
+            const loggedInUser = await login(targetEmail.trim().toLowerCase(), targetPassword)
+            setWakingMessage(null)
+            if (loggedInUser.onboarding_completed === false) {
+              navigate('/onboarding', { replace: true })
+            } else {
+              navigate(redirectTo, { replace: true })
+            }
+            return
+          } catch (retryErr) {
+            setWakingMessage(null)
+            setError(retryErr instanceof Error ? retryErr.message : 'Login failed after server woke up.')
+          }
+        } else {
+          setWakingMessage(null)
+          setError('Server is still starting up. Please tap Retry in a few seconds.')
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Login failed.')
+      }
     } finally {
+      setWakingMessage(null)
       submittingRef.current = false
       setSubmitting(false)
     }
@@ -93,10 +131,28 @@ export function LoginPage() {
           </div>
         )}
 
+        {wakingMessage && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#FFF1F3] p-3 text-xs text-[#C8102E] ring-1 ring-[#F2CBD2] dark:bg-[#2C171C] dark:text-[#FF9AAB] dark:ring-[#4F252E]">
+            <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+            <span>{wakingMessage}</span>
+          </div>
+        )}
+
         {error && (
-          <div className="mt-4 flex items-start gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
+          <div className="mt-4 flex flex-col gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 ring-1 ring-red-200">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            {lastAttempt && !submitting && (
+              <button
+                type="button"
+                onClick={() => void submitCredentials(lastAttempt.email, lastAttempt.password)}
+                className="inline-flex w-fit items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-700"
+              >
+                <RefreshCw className="h-3 w-3" /> Retry Login
+              </button>
+            )}
           </div>
         )}
 
